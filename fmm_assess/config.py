@@ -15,7 +15,12 @@ import yaml
 from pydantic import BaseModel, Field, field_validator
 
 
-Pollutant = Literal["NO2", "O3", "PM10", "PM25"]
+Pollutant = Literal[
+    "NO2", "O3", "PM10", "PM25",       # normative MQI pollutants
+    "SO2", "CO", "benzene",            # additional gas / VOC pollutants
+    "lead", "arsenic", "cadmium",      # heavy metals
+    "nickel", "bap",                   # heavy metal + PAH marker
+]
 UncertaintyDef = Literal["aaqd", "cen"]
 MeasurementType = Literal["fixed", "indicative"]
 Aggregation = Literal["short", "long"]
@@ -50,6 +55,13 @@ class RunConfig(BaseModel):
 
     uncertainty_def: UncertaintyDef = "aaqd"
     measurement_type: MeasurementType = "fixed"
+    # Optional disambiguators for pollutants whose 'short' or 'long' term
+    # in the mqor schema maps to more than one 'time' row (e.g. SO2 short
+    # has both 'hourly' and 'daily'; CO short has 'daily' and 'max daily
+    # 8hr mean'). When omitted, the normative row is preferred; if there
+    # is none, the user must set these.
+    resolution_short: Optional[str] = None
+    resolution_long: Optional[str] = None
 
     min_data_capture: float = 0.75
     min_stations: int = 10

@@ -31,6 +31,65 @@ applied identically for AAQD and CEN. The *only* thing that differs between
 `uncertainty_def: aaqd` and `uncertainty_def: cen` is the shape of `U(O)` —
 piecewise (AAQD, Guidance §3.3) vs smooth (CEN, Guidance Annex 1).
 
+## Supported pollutants and time resolutions
+
+fmm_assess covers every pollutant the AAQD lists with a data-quality
+objective, and at every time resolution the AAQD specifies for it:
+
+| pollutant | `term=short` time options | `term=long` time options |
+|---|---|---|
+| NO2 | `hourly`, `daily` | `annual` |
+| O3 | `max daily 8hr mean` | `seasonal` |
+| PM10 | `daily` | `annual` |
+| PM25 | `daily` | `annual` |
+| SO2 | `hourly`, `daily` | `annual` |
+| CO | `daily`, `max daily 8hr mean` | — |
+| benzene, lead, arsenic, cadmium, nickel, bap | — | `annual` |
+
+Each cell maps one-to-one to a row in the bundled CSVs (see `data/` below),
+and each row is selectable from the YAML via the `resolution_short` and
+`resolution_long` fields. The mqor R package uses the same vocabulary
+(`mqor::default_params$time`), so YAML names are interchangeable with mqor
+parameter sets.
+
+### How `resolution_*` works
+
+Setting `resolution_short` and/or `resolution_long` in `run.yaml` pins the
+**exact** CSV row used for the run — both the uncertainty parameters
+(`U(O)`, β) and the temporal aggregation rule follow that choice, so
+they cannot drift apart.
+
+Worked example — same data, two different runs:
+
+```yaml
+# Run A: NO2 hourly MQI (FAIRMODE-normative)
+pollutant: NO2
+# resolution_short / resolution_long left unset
+
+# Run B: NO2 daily MQI (AAQD daily LV = 50 µg/m³, informative)
+pollutant: NO2
+resolution_short: daily
+resolution_long:  annual
+```
+
+In Run A, fmm_assess picks the *hourly* uncertainty row (LV=200 µg/m³,
+β=3.2) and aggregates the model and obs hourly. In Run B, it picks the
+*daily* row (LV=50 µg/m³, β=3.2) and aggregates by 24-h mean — both at
+the loader and at the aggregator.
+
+When `resolution_*` is unset:
+
+- For NO2 / O3 / PM10 / PM2.5, fmm_assess uses the FAIRMODE-normative
+  choice (NO2 short → hourly, PM10 short → daily, O3 short → d8h-max,
+  O3 long → seasonal, everything else long → annual). Existing YAMLs
+  written for the four classic FAIRMODE pollutants work unchanged.
+- For SO2 and CO, where the AAQD lists multiple short-term DQOs without
+  picking one as canonical, the pipeline raises a `ValueError` listing
+  the choices. Set `resolution_short` explicitly.
+
+Typos fail loudly: `resolution_short: weekly` produces a `KeyError`
+naming the offending value — no silent fallback to a different row.
+
 ## Install
 
 ```bash
@@ -103,8 +162,10 @@ fmm_assess/
 ├── pipeline.py                  # end-to-end orchestration
 ├── plots/                       # 8 figure modules
 └── data/
-    ├── uncertainty_aaqd.csv     # Guidance Document Table 1 + β values
-    └── uncertainty_cen.csv      # mqor params.csv (normative)
+    ├── uncertainty_aaqd.csv     # AAQD Annex V Tables 1 & 2 in mqor schema
+    │                            # (term;pollutant;time;type;rv_unit;rv;u_rv;u_phi;b)
+    └── uncertainty_cen.csv      # mqor params.csv (verbatim)
+                                 # (term;pollutant;time;type;rv_unit;rv;u_rv;a;b;status)
 ```
 
 See `TECH_SPEC_fmm_assess.md` for the full specification.
@@ -114,8 +175,7 @@ See `TECH_SPEC_fmm_assess.md` for the full specification.
 - Where IDL DTL and `mqor` disagree, `mqor` wins (see Tech Spec §7).
 - Forecast-mode evaluation is **out of scope**; it is covered by the
   separate `fmf_eval` package.
-- AAQD does not specify a long-term O3 MQO; the pipeline falls back to
-  the CEN long-term O3 row regardless of `uncertainty_def`, with a
-  warning logged.
-- The Day-Night temporal-coherence MPIs require hourly aggregation (NO2
-  only); they are NaN for daily-aggregated pollutants (O3, PM10, PM25).
+- The Day-Night temporal-coherence MPIs require hourly aggregation; they
+  fire whenever the effective short-term resolution is `hourly` (NO2 and
+  SO2 by default, plus any future hourly pollutant) and are NaN
+  otherwise.

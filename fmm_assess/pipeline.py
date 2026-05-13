@@ -143,12 +143,26 @@ def run_assessment(config_path: str | Path) -> Results:
                 obs_hourly.shape, mod_hourly.shape)
 
     # --- Aggregations ----------------------------------------------------
-    obs_short = aggregations.aggregate_short(obs_hourly, cfg.pollutant)
-    mod_short = aggregations.aggregate_short(mod_hourly, cfg.pollutant)
-    obs_long = aggregations.aggregate_long(obs_hourly, cfg.pollutant)
-    mod_long = aggregations.aggregate_long(mod_hourly, cfg.pollutant)
+    # The user-chosen 'time' (mqor column) drives the aggregation. When
+    # unset, aggregate_* falls back to the FAIRMODE normative choice for
+    # the pollutant (e.g. NO2 short → hourly, PM10 short → daily).
+    obs_short = aggregations.aggregate_short(obs_hourly, cfg.pollutant, time=cfg.resolution_short)
+    mod_short = aggregations.aggregate_short(mod_hourly, cfg.pollutant, time=cfg.resolution_short)
+    obs_long = aggregations.aggregate_long(obs_hourly, cfg.pollutant, time=cfg.resolution_long)
+    mod_long = aggregations.aggregate_long(mod_hourly, cfg.pollutant, time=cfg.resolution_long)
 
-    is_short_hourly = cfg.pollutant.upper() == "NO2"
+    # The Day/Night MPI (§3.7.3) needs hourly inputs, so it is only
+    # meaningful when the short-term resolution is hourly. Compute that
+    # from the chosen 'time' (with the normative fallback if unset).
+    _effective_short_time = (
+        cfg.resolution_short
+        if cfg.resolution_short is not None
+        else aggregations._DEFAULT_TIME_SHORT.get(cfg.pollutant.upper())
+    )
+    is_short_hourly = (
+        _effective_short_time is not None
+        and _effective_short_time.strip().lower() == "hourly"
+    )
 
     # 75% rule per station, computed on short-term aggregation (the more
     # stringent in number-of-paired-values).
@@ -179,12 +193,14 @@ def run_assessment(config_path: str | Path) -> Results:
         definition=cfg.uncertainty_def,
         measurement_type=cfg.measurement_type,
         override_csv=cfg.inputs.uncertainty,
+        resolution=cfg.resolution_short,
     )
     params_long = uncertainty.load_uncertainty(
         pollutant=cfg.pollutant, aggregation="long",
         definition=cfg.uncertainty_def,
         measurement_type=cfg.measurement_type,
         override_csv=cfg.inputs.uncertainty,
+        resolution=cfg.resolution_long,
     )
     logger.info("Uncertainty: %s, type=%s, β_short=%.3f, β_long=%.3f",
                 cfg.uncertainty_def, cfg.measurement_type,
