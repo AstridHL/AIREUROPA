@@ -74,11 +74,41 @@ def load_dir(
     pollutant: str,
     year: int,
 ) -> pd.DataFrame:
-    """Load observations for every station in ``stations`` whose CSV exists.
+    """Load observations for every station in ``stations``.
+
+    The ``obs_dir`` argument is dispatched on its type, mirroring
+    :func:`fmm_assess.io_model.load_model`:
+
+    * a **directory** of per-station CSVs (one file per station, named
+      after the Station Name or Code) → CSV path (legacy default);
+    * a **NetCDF** file (``.cdf`` / ``.nc`` / ``.nc4``) holding one
+      variable per station, dims ``(T, V)`` → NetCDF path (same layout
+      DeltaTool uses for model outputs).
 
     Returns a wide DataFrame indexed by UTC hourly DatetimeIndex (one
     full calendar year), columns = station code (NOT name).
     """
+    p = Path(obs_dir)
+    if p.is_dir():
+        return _load_csv_dir(p, stations, pollutant, year)
+    if p.suffix.lower() in (".cdf", ".nc", ".nc4"):
+        # Reuse the model NetCDF reader — the layout is identical and the
+        # local-time → UTC handling is the same. Imported lazily to avoid
+        # an io_obs ↔ io_model circular import at module load time.
+        from fmm_assess.io_model import _load_netcdf
+        return _load_netcdf(p, stations, pollutant, year)
+    raise ValueError(
+        f"Cannot infer obs layout for {p}: not a directory and not NetCDF."
+    )
+
+
+def _load_csv_dir(
+    obs_dir: Path,
+    stations: Mapping[str, Station],
+    pollutant: str,
+    year: int,
+) -> pd.DataFrame:
+    """Read a directory of per-station observation CSVs."""
     idx = _utc_hourly_index(year)
     out = pd.DataFrame(index=idx, columns=list(stations.keys()), dtype=float)
 

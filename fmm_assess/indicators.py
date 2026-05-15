@@ -128,15 +128,24 @@ def _stringency(beta: float) -> float:
 
 def percentile_90(values: Sequence[float]) -> float:
     """
-    90th-percentile by linear interpolation (Guidance Eq. 5).
+    90th-percentile by linear interpolation (Guidance Eq. 5 / mqor::mqo_percentile).
 
-    N_90 = floor(0.9 · N_s)
-    D    = 0.9 · N_s - N_90
-    p90  = sorted_asc[N_90] + D · (sorted_asc[N_90+1] - sorted_asc[N_90])
+    Following the Guidance Document and the mqor R reference (which uses
+    1-based indexing):
 
-    Applied on the finite values only. For values "smaller is better"
-    (MQI, TI), the result is the worst-fulfilment number among the
-    best 90 % of stations.
+        n = floor(0.9 · N_s)                  (1-based rank)
+        d = 0.9 · N_s - n
+        p90 = x[n] + d · (x[n+1] - x[n])       (1-based x[1..N_s])
+
+    Translated to 0-based Python (``arr_sorted[0..N_s-1]``):
+
+        i0 = n - 1
+        i1 = n
+        p90 = arr_sorted[i0] + d · (arr_sorted[i1] - arr_sorted[i0])
+
+    For values "smaller is better" (MQI, TI), the result is the worst-
+    fulfilment number among the best 90 % of stations. Applied on the
+    finite values only.
     """
     arr = np.asarray([v for v in values if np.isfinite(v)], dtype=float)
     if arr.size == 0:
@@ -146,11 +155,11 @@ def percentile_90(values: Sequence[float]) -> float:
     if n_s == 1:
         return float(arr_sorted[0])
     target = 0.9 * n_s
-    n_90 = int(math.floor(target))
-    d_interp = target - n_90
-    # Clip indices to [0, n_s - 1].
-    i0 = min(n_90, n_s - 1)
-    i1 = min(n_90 + 1, n_s - 1)
+    n_rank = int(math.floor(target))   # 1-based rank, per mqor::mqo_percentile
+    d_interp = target - n_rank
+    # 0-based Python indices: x[n] (1-based) == arr_sorted[n-1].
+    i0 = max(min(n_rank - 1, n_s - 1), 0)
+    i1 = max(min(n_rank,     n_s - 1), 0)
     return float(arr_sorted[i0] + d_interp * (arr_sorted[i1] - arr_sorted[i0]))
 
 

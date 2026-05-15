@@ -238,11 +238,11 @@ def run_assessment(config_path: str | Path) -> Results:
     dpi = cfg.outputs.dpi
 
     fig = plot_radar(per_station, agg, cfg.pollutant, cfg.year,
-                     cfg.uncertainty_def, params_short.beta, params_long.beta)
+                     cfg.uncertainty_def, params_short, params_long)
     _save_fig(fig, out_dir, "radar", formats, dpi)
 
     fig = plot_target(per_station, agg, cfg.pollutant, cfg.year,
-                      cfg.uncertainty_def, params_short.beta)
+                      cfg.uncertainty_def, params_short)
     _save_fig(fig, out_dir, "target", formats, dpi)
 
     fig = plot_ts_report(per_station, agg, cfg.pollutant, cfg.year,
