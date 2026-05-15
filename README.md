@@ -34,28 +34,29 @@ piecewise (AAQD, Guidance §3.3) vs smooth (CEN, Guidance Annex 1).
 ## Supported pollutants and time resolutions
 
 fmm_assess covers every pollutant the AAQD lists with a data-quality
-objective, and at every time resolution the AAQD specifies for it:
+objective. For each `(pollutant, term)`, one **default time resolution**
+follows the FAIRMODE-normative choice — other rows in the CSVs can be
+selected explicitly via `resolution_*` in the YAML.
 
-| pollutant | `term=short` time options | `term=long` time options |
-|---|---|---|
-| NO2 | `hourly`, `daily` | `annual` |
-| O3 | `max daily 8hr mean` | `seasonal` |
-| PM10 | `daily` | `annual` |
-| PM25 | `daily` | `annual` |
-| SO2 | `hourly`, `daily` | `annual` |
-| CO | `daily`, `max daily 8hr mean` | — |
-| benzene, lead, arsenic, cadmium, nickel, bap | — | `annual` |
+| pollutant | `short` default | other `short` options | `long` default | other `long` options |
+|---|---|---|---|---|
+| NO2 | `hourly` | `daily` | `annual` | — |
+| O3 | `max daily 8hr mean` | — | `seasonal` | — |
+| PM10 | `daily` | — | `annual` | — |
+| PM25 | `daily` | — | `annual` | — |
+| SO2 | `hourly` | `daily` | `annual` | — |
+| CO | `daily` | `max daily 8hr mean` | — | — |
+| benzene, lead, arsenic, cadmium, nickel, bap | — | — | `annual` | — |
 
-Each cell maps one-to-one to a row in the bundled CSVs (see `data/` below),
-and each row is selectable from the YAML via the `resolution_short` and
-`resolution_long` fields. The mqor R package uses the same vocabulary
-(`mqor::default_params$time`), so YAML names are interchangeable with mqor
-parameter sets.
+Each cell maps one-to-one to a row in the bundled CSVs (see `data/`
+below). The mqor R package uses the same vocabulary
+(`mqor::default_params$time`), so YAML names are interchangeable with
+mqor parameter sets.
 
 ### How `resolution_*` works
 
-Setting `resolution_short` and/or `resolution_long` in `run.yaml` pins the
-**exact** CSV row used for the run — both the uncertainty parameters
+Setting `resolution_short` and/or `resolution_long` in `run.yaml` pins
+the **exact** CSV row used for the run — both the uncertainty parameters
 (`U(O)`, β) and the temporal aggregation rule follow that choice, so
 they cannot drift apart.
 
@@ -64,9 +65,9 @@ Worked example — same data, two different runs:
 ```yaml
 # Run A: NO2 hourly MQI (FAIRMODE-normative)
 pollutant: NO2
-# resolution_short / resolution_long left unset
+# resolution_short / resolution_long left unset → 'hourly' default picked
 
-# Run B: NO2 daily MQI (AAQD daily LV = 50 µg/m³, informative)
+# Run B: NO2 daily MQI (AAQD daily LV = 50 µg/m³)
 pollutant: NO2
 resolution_short: daily
 resolution_long:  annual
@@ -77,15 +78,10 @@ In Run A, fmm_assess picks the *hourly* uncertainty row (LV=200 µg/m³,
 *daily* row (LV=50 µg/m³, β=3.2) and aggregates by 24-h mean — both at
 the loader and at the aggregator.
 
-When `resolution_*` is unset:
-
-- For NO2 / O3 / PM10 / PM2.5, fmm_assess uses the FAIRMODE-normative
-  choice (NO2 short → hourly, PM10 short → daily, O3 short → d8h-max,
-  O3 long → seasonal, everything else long → annual). Existing YAMLs
-  written for the four classic FAIRMODE pollutants work unchanged.
-- For SO2 and CO, where the AAQD lists multiple short-term DQOs without
-  picking one as canonical, the pipeline raises a `ValueError` listing
-  the choices. Set `resolution_short` explicitly.
+When `resolution_*` is unset, fmm_assess always picks the
+FAIRMODE-normative default for the pollutant (the first non-em-dash
+column in the table above). Existing YAMLs that don't set
+`resolution_*` continue to behave exactly as before.
 
 Typos fail loudly: `resolution_short: weekly` produces a `KeyError`
 naming the offending value — no silent fallback to a different row.
@@ -117,6 +113,35 @@ print(res.aggregate.MQI_short_p90, res.aggregate.MQO_short_pass)
 print(res.aggregate.MPI_coherence.round(3))
 ```
 
+## Inputs
+
+**Observations** and **model results** are read symmetrically — each
+can be supplied in either of two formats, and any combination is valid
+(obs as CSV + model as NetCDF, both NetCDF, both CSV). fmm_assess
+auto-detects the format from the path.
+
+| Format | Layout | Recognised by |
+|---|---|---|
+| Per-station CSVs | A directory of `<StationName>.csv` (or `<StationCode>.csv`) files, columns `year;month;day;hour;<pollutant>;...`, missing-value flag `-999`, local times per the station's `GMTLag` in `startup.ini`. | path is a directory |
+| DeltaTool NetCDF | A single `.cdf` / `.nc` / `.nc4` file with one variable per station (variable name = Station Name or Station Code), dims `(T, V)`, `V=1`. Local times shifted to UTC via `GMTLag`. | path ends in `.cdf` / `.nc` / `.nc4` |
+
+In `run.yaml`, point `inputs.obs_dir` and `inputs.model_file` at
+whichever form you have:
+
+```yaml
+inputs:
+  startup_ini: ./startup.ini
+  obs_dir:     ./obs                  # directory of per-station CSVs …
+  # obs_dir:   ./OBS_TIME.cdf         # … or a single DeltaTool NetCDF
+  model_file:  ./MODEL_TIME.cdf       # NetCDF …
+  # model_file: ./mod                 # … or a directory of per-station CSVs
+  uncertainty: null
+```
+
+The field name `obs_dir` is kept for backward compatibility — despite
+the name, it also accepts a NetCDF file. End-to-end results are bit-
+identical across all four format combinations.
+
 ## Outputs
 
 For run_id = `my_run`:
@@ -138,11 +163,26 @@ out/
 python -m pytest fmm_assess/tests -v
 ```
 
-36 tests covering the uncertainty curves (AAQD continuity at LV, CEN
-behaviour at O=0 and O=RV, RMSU collapse), paired statistics (Pythagoras
-identity, NaN handling), Eq. 5 90th-percentile interpolation, all
-aggregations (NO2 passthrough, PM10 75% rule, O3 8h-max, O3 seasonal),
-and an end-to-end pipeline run on a 6-station synthetic NO2 fixture.
+46 tests, organised in two groups:
+
+**Core tests (36)** cover the uncertainty curves (AAQD continuity at LV,
+CEN behaviour at O=0 and O=RV, RMSU collapse), paired statistics
+(Pythagoras identity, NaN handling), Eq. 5 90th-percentile interpolation,
+all aggregations (NO2 passthrough, PM10 75 % rule, O3 8h-max, O3
+seasonal), and an end-to-end pipeline run on a multi-station synthetic
+NO2 fixture.
+
+**mqor cross-check (10)** runs `test_mqor_demo.py` on the bundled
+`mqor::demo_longterm` and `mqor::demo_shortterm` datasets (15 stations,
+PM10, year 2025; copied verbatim from
+[mqor/data-raw](https://code.europa.eu/jrcairqualitymodelling/mqor/-/tree/main/data-raw))
+and asserts numerical equivalence with the mqor R reference to 5+
+decimal places for every quantity `summarise_mqo_stats()` produces:
+`bias`, `rmse`, `r`, `sd_obs`, `sd_mod`, `rmsu`, `mqi_90`, `si_rmse`,
+`si_bias`, `si_cor`, `si_sd` (long), and `mqi_90`, `ti_bias_90`,
+`ti_cor_90`, `ti_sd_90`, plus a per-site spot-check on station S1
+covering `bias`, `rmse`, `rmsu`, `r`, `sd_obs`, `sd_mod`, `crmse`, `mqi`,
+`ti_bias`, `ti_cor`, `ti_sd`, `ti_crmse` (short).
 
 ## Package layout
 
@@ -157,15 +197,19 @@ fmm_assess/
 ├── aggregations.py              # hourly → required aggregation
 ├── filters.py                   # 75 % rule
 ├── io_startup.py                # DeltaTool startup.ini reader
-├── io_obs.py                    # per-station CSV reader
-├── io_model.py                  # NetCDF + per-station CSV reader
+├── io_obs.py                    # observations: NetCDF or per-station CSV
+├── io_model.py                  # model: NetCDF or per-station CSV
 ├── pipeline.py                  # end-to-end orchestration
 ├── plots/                       # 8 figure modules
 └── data/
     ├── uncertainty_aaqd.csv     # AAQD Annex V Tables 1 & 2 in mqor schema
     │                            # (term;pollutant;time;type;rv_unit;rv;u_rv;u_phi;b)
-    └── uncertainty_cen.csv      # mqor params.csv (verbatim)
-                                 # (term;pollutant;time;type;rv_unit;rv;u_rv;a;b;status)
+    ├── uncertainty_cen.csv      # mqor params.csv (verbatim)
+    │                            # (term;pollutant;time;type;rv_unit;rv;u_rv;a;b;status)
+    └── demo/                    # mqor cross-check dataset
+        ├── demo_longterm.csv    # mqor::demo_longterm, verbatim
+        ├── demo_shortterm.csv   # mqor::demo_shortterm, verbatim
+        └── README.md            # provenance note
 ```
 
 See `TECH_SPEC_fmm_assess.md` for the full specification.

@@ -15,34 +15,35 @@ def test_stringency_formula():
 
 
 def test_percentile_90_eq5_two_stations():
-    # N=2: target=1.8, N90=floor(1.8)=1, D=0.8.
-    # MQI_90 = MQI[1] + 0.8 * (MQI[1] - MQI[1]) = MQI[1] when clipped.
+    # mqor / Guidance Eq. 5 (1-indexed):
+    #   N=2, target = 0.9*2 = 1.8, n = floor(1.8) = 1, d = 0.8.
+    #   p90 = x[1] + d * (x[2] - x[1]) = 0.2 + 0.8 * (0.8 - 0.2) = 0.68
     vals = [0.2, 0.8]
-    # ascending: [0.2, 0.8]; N90 = 1 → i0 = 1, i1 clipped to 1.
-    # interp value = 0.8 + 0.8 * (0.8 - 0.8) = 0.8.
-    assert percentile_90(vals) == pytest.approx(0.8)
+    assert percentile_90(vals) == pytest.approx(0.68)
 
 
 def test_percentile_90_eq5_ten_stations():
-    # 10 ascending values 1..10; target=9, N90=9 → i0=i1=9 (clipped at last).
-    # p90 = 10 + 0 * (10 - 10) = 10.
+    # mqor / Guidance Eq. 5 (1-indexed):
+    #   N=10, target=9.0, n=floor(9.0)=9, d=0.
+    #   p90 = x[9] + 0 * (x[10] - x[9]) = 9.0  (9th smallest)
     vals = list(range(1, 11))
-    assert percentile_90(vals) == pytest.approx(10.0)
+    assert percentile_90(vals) == pytest.approx(9.0)
 
 
 def test_percentile_90_eq5_eleven_stations():
-    # 11 values 0..10; target=9.9, N90=9 → i0=9, i1=10.
-    # p90 = vals_sorted[9] + 0.9 * (vals_sorted[10] - vals_sorted[9])
-    #     = 9 + 0.9 * (10 - 9) = 9.9
+    # mqor / Guidance Eq. 5 (1-indexed):
+    #   N=11, target=9.9, n=floor(9.9)=9, d=0.9.
+    #   p90 = x[9] + 0.9 * (x[10] - x[9])
+    #   For [0..10]: x[9] (1-based) = 8, x[10] = 9 → 8 + 0.9*1 = 8.9
     vals = list(range(0, 11))
-    assert percentile_90(vals) == pytest.approx(9.9)
+    assert percentile_90(vals) == pytest.approx(8.9)
 
 
 def test_percentile_90_drops_nans():
+    # finite: [0.5, 0.7, 0.9]; N=3, target=2.7, n=floor(2.7)=2, d=0.7.
+    # p90 = x[2] + 0.7 * (x[3] - x[2]) = 0.7 + 0.7 * (0.9 - 0.7) = 0.84
     vals = [0.5, float("nan"), 0.7, 0.9]
-    # finite: [0.5, 0.7, 0.9]; sorted same; n=3, target=2.7, N90=2 → i0=2, i1=2.
-    # → 0.9
-    assert percentile_90(vals) == pytest.approx(0.9)
+    assert percentile_90(vals) == pytest.approx(0.84)
 
 
 def test_percentile_90_empty_returns_nan():

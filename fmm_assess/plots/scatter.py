@@ -1,9 +1,22 @@
 """
 Scatter plot (Tech Spec §9.4; Guidance Document §3.6.1, Fig. 2).
 
-Annual obs means (Ō) on the x-axis, annual model means (M̄) on the y-axis,
-one dot per station. 1:1 line solid. MQO-fulfilment wedge
-|M̄ − Ō| ≤ D_long(per-station) shaded grey.
+Layout matches the mqor R reference (``plot_mqi_scatter()`` long-term
+variant). One dot per station:
+
+  x = annual observed mean (Ō)
+  y = annual modelled mean (M̄)
+
+A black 1:1 line through the origin marks perfect agreement. A light-
+blue acceptance corridor — bounded by curved blue edges — shows the
+MQO-fulfilment zone:
+
+  O − sqrt(1+β²)·U(O)  ≤  M  ≤  O + sqrt(1+β²)·U(O)
+
+Stations inside the corridor satisfy MQI_long ≤ 1. The right-hand
+legend column lists MQI_long, the long-term uncertainty parameters
+(α, β, RV, U_Or(RV) for CEN; β, LV, U_φ, U_Of(LV)/LV for AAQD),
+and the four spatial indicators SI_RMSE, SI_B, SI_R, SI_SD.
 """
 from __future__ import annotations
 
@@ -12,16 +25,36 @@ from typing import List
 import matplotlib.pyplot as plt
 import numpy as np
 
-from fmm_assess.indicators import AggregateResult, PerStationResult
+from fmm_assess.indicators import AggregateResult, PerStationResult, _stringency
 from fmm_assess.uncertainty import UncertaintyParams, U_of_O
-from fmm_assess.indicators import _stringency
 
+
+# Style constants — kept consistent with target.py.
+_MQOR_BLUE        = "#4f80c8"
+_MQOR_BAND_FILL   = "#dde6f5"   # very light blue corridor fill
+_MQOR_BAND_EDGE   = "#4f80c8"   # blue edges
+_PASS, _FAIL      = "#188a3c", "#c62828"
+
+# Per-station-type colouring is off by default — mqor reference uses one colour.
+_COLOUR_BY_TYPE = False
 
 _TYPE_COLOURS = {
     "background": "#1f77b4",
     "traffic":    "#d62728",
     "industrial": "#ff7f0e",
 }
+
+
+def _u_of_rv_pct(p: UncertaintyParams) -> float:
+    """Relative measurement uncertainty at RV (or LV), as a percentage."""
+    if p.definition == "cen":
+        return float(p.Urv) * 100.0
+    return float(p.U_Ofix_LV_rel) * 100.0
+
+
+def _reference_value(p: UncertaintyParams) -> float:
+    """RV for CEN, LV for AAQD."""
+    return float(p.RV) if p.definition == "cen" else float(p.LV)
 
 
 def plot_scatter(
@@ -32,7 +65,29 @@ def plot_scatter(
     year: int,
     uncertainty_def: str,
 ):
-    fig, ax = plt.subplots(figsize=(7.5, 7.5))
+    """Render the long-term observed-vs-modelled scatter diagram.
+
+    Parameters
+    ----------
+    per_station : list of PerStationResult
+        Annual obs and model means live on ``O_bar`` / ``M_bar``.
+    agg : AggregateResult
+        Used for MQI_long p90, pass flag, and the four SI_* indicators
+        rendered in the right-hand panel.
+    params_long : UncertaintyParams
+        The long-term row that drives the acceptance band U(O) curve.
+    """
+    # Defensive guard: the previous signature accepted a float (β only).
+    if not isinstance(params_long, UncertaintyParams):
+        raise TypeError(
+            "plot_scatter now expects the full UncertaintyParams object as "
+            f"its 3rd argument (got {type(params_long).__name__}). "
+            "Update the call site to pass params_long instead of "
+            "params_long.beta."
+        )
+
+    fig, ax = plt.subplots(figsize=(10.5, 7.5))
+    fig.subplots_adjust(left=0.08, right=0.70, top=0.94, bottom=0.10)
 
     obs_means = np.array([s.O_bar for s in per_station], dtype=float)
     mod_means = np.array([s.M_bar for s in per_station], dtype=float)
@@ -42,59 +97,142 @@ def plot_scatter(
                 ha="center", va="center")
         return fig
 
+    # ---- Plot range: start at 0, fit to data with ~10 % margin ----------
     omax = float(np.nanmax(obs_means[finite]))
     mmax = float(np.nanmax(mod_means[finite]))
     plot_max = max(omax, mmax) * 1.15
     if plot_max <= 0 or not np.isfinite(plot_max):
         plot_max = 1.0
 
-    # MQO-fulfilment wedge: |M̄ − Ō| ≤ sqrt(1+β²) · U(O)
-    # Evaluate U(Ō) on a dense grid.
-    o_grid = np.linspace(0, plot_max, 200)
+    # Background style.
+    ax.set_facecolor("white")
+    ax.grid(True, color="#e6e6e6", linewidth=0.8, zorder=0)
+    ax.set_axisbelow(True)
+
+    # ---- Acceptance corridor: light-blue fill + blue edge curves --------
+    o_grid = np.linspace(0, plot_max, 300)
     u = U_of_O(o_grid, params_long)
     half_width = _stringency(params_long.beta) * u
-    ax.fill_between(o_grid, o_grid - half_width, o_grid + half_width,
-                    color="#cdebc7", alpha=0.5, zorder=0,
-                    label=f"MQO band (β={params_long.beta:.2f})")
+    lower = o_grid - half_width
+    upper = o_grid + half_width
+    ax.fill_between(o_grid, lower, upper,
+                    color=_MQOR_BAND_FILL, alpha=0.55, zorder=1,
+                    edgecolor="none")
+    ax.plot(o_grid, lower, color=_MQOR_BAND_EDGE, linewidth=1.3, zorder=2)
+    ax.plot(o_grid, upper, color=_MQOR_BAND_EDGE, linewidth=1.3, zorder=2)
 
-    # 1:1 line.
-    ax.plot([0, plot_max], [0, plot_max], color="black", linewidth=0.8, zorder=1)
+    # ---- 1:1 line through origin ---------------------------------------
+    ax.plot([0, plot_max], [0, plot_max],
+            color="black", linewidth=1.1, zorder=3)
 
-    # Dots, coloured by station type.
-    plotted_handles = {}
+    # ---- Per-station dots ----------------------------------------------
+    plotted_handles: dict = {}
     for s in per_station:
         if not (np.isfinite(s.O_bar) and np.isfinite(s.M_bar)):
             continue
-        colour = _TYPE_COLOURS.get(s.station_type, "#1f77b4")
-        h = ax.plot(s.O_bar, s.M_bar, marker="o", linestyle="", markersize=6,
-                    markeredgecolor="black", markerfacecolor=colour)[0]
-        if s.station_type not in plotted_handles:
-            plotted_handles[s.station_type] = h
+        if _COLOUR_BY_TYPE:
+            colour = _TYPE_COLOURS.get(s.station_type, _MQOR_BLUE)
+            label = s.station_type
+        else:
+            colour = _MQOR_BLUE
+            label = None
+        h = ax.plot(s.O_bar, s.M_bar, marker="o", linestyle="", markersize=8,
+                    markeredgecolor=colour, markerfacecolor=colour,
+                    alpha=0.85, zorder=4,
+                    label=(label if (label and label not in plotted_handles) else None))[0]
+        if label and label not in plotted_handles:
+            plotted_handles[label] = h
 
+    # ---- Axes ----------------------------------------------------------
     ax.set_xlim(0, plot_max)
     ax.set_ylim(0, plot_max)
     ax.set_aspect("equal", adjustable="box")
-    ax.set_xlabel(f"⟨Obs⟩ ({pollutant}, µg/m³)")
-    ax.set_ylabel(f"⟨Model⟩ ({pollutant}, µg/m³)")
-    ax.set_title(f"Scatter — {pollutant} {year} | uncertainty: {uncertainty_def.upper()}")
+    ax.set_xlabel("observed concentrations", fontsize=13)
+    ax.set_ylabel("modelled concentrations", fontsize=13)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
 
-    info_lines = [f"MQI$_{{long,90}}$ = {agg.MQI_long_p90:.3f} "
-                  f"({'PASS' if agg.MQO_long_pass else 'FAIL'})",
-                  f"β_long = {params_long.beta:.2f}"]
-    if uncertainty_def == "aaqd":
-        info_lines.append(f"LV = {params_long.LV:g}  "
-                          f"U_O,fix(LV) = {params_long.U_Ofix_LV_rel*100:.0f}%")
-    else:
-        info_lines.append(f"RV = {params_long.RV:g}  "
-                          f"U_r(RV) = {params_long.Urv*100:.0f}%")
-    ax.text(0.02, 0.97, "\n".join(info_lines), transform=ax.transAxes,
-            fontsize=9, va="top", family="monospace",
-            bbox=dict(facecolor="white", alpha=0.7, edgecolor="none"))
-
-    if plotted_handles:
+    if _COLOUR_BY_TYPE and plotted_handles:
         ax.legend(handles=list(plotted_handles.values()),
                   labels=list(plotted_handles.keys()),
-                  loc="lower right", fontsize=8)
+                  loc="lower right", fontsize=9, frameon=False)
 
-    fig.tight_layout()
+    # ---- Right-hand legend column --------------------------------------
+    _draw_side_panel(fig, agg, pollutant, year, uncertainty_def, params_long)
+
     return fig
+
+
+def _draw_side_panel(
+    fig,
+    agg: AggregateResult,
+    pollutant: str,
+    year: int,
+    uncertainty_def: str,
+    params_long: UncertaintyParams,
+):
+    """Right-hand legend column (mirrors target.py's panel for long-term)."""
+    x = 0.72
+    text_kw = dict(transform=fig.transFigure, fontsize=10, va="top", ha="left")
+    head_kw = dict(transform=fig.transFigure, fontsize=11, va="top", ha="left",
+                   fontweight="bold")
+    y = 0.92
+    line = 0.034
+
+    # ---- MQI block (long only, coloured green/red by pass/fail) --------
+    long_kw = {**text_kw, "color": _PASS if agg.MQO_long_pass else _FAIL}
+    flag    = "Pass" if agg.MQO_long_pass else "Fail"
+    fig.text(x, y, fr"MQI$_{{\rm long,90th}}$ = {_fmt(agg.MQI_long_p90)} ({flag})",
+             **long_kw); y -= line
+    fig.text(x, y, f"Year = {year}",          **text_kw); y -= line
+    fig.text(x, y, f"Pollutant = {pollutant}", **text_kw); y -= line * 1.4
+
+    # ---- Uncertainty parameters block (long) ---------------------------
+    fig.text(x, y, "Uncertainty",  **head_kw); y -= line
+    fig.text(x, y, "Parameters",   **head_kw); y -= line * 1.05
+    udef = uncertainty_def.lower()
+    if udef == "cen":
+        rv  = _reference_value(params_long)
+        upc = _u_of_rv_pct(params_long)
+        fig.text(x, y, fr"α$_{{\rm long}}$ = {_fmt(params_long.alpha, 2)}",  **text_kw); y -= line
+        fig.text(x, y, fr"β$_{{\rm long}}$ = {_fmt(params_long.beta, 2)}",   **text_kw); y -= line
+        fig.text(x, y, fr"RV$_{{\rm long}}$ = {_fmt(rv, 0)}",                **text_kw); y -= line
+        fig.text(x, y, fr"U$_{{\rm Or}}$(RV$_{{\rm long}}$) = {_fmt(upc, 0)}%", **text_kw); y -= line
+    else:
+        lv  = _reference_value(params_long)
+        upc = _u_of_rv_pct(params_long)
+        fig.text(x, y, fr"β$_{{\rm long}}$ = {_fmt(params_long.beta, 2)}",   **text_kw); y -= line
+        fig.text(x, y, fr"LV$_{{\rm long}}$ = {_fmt(lv, 0)}",                **text_kw); y -= line
+        fig.text(x, y, fr"U$_φ$ = {_fmt(params_long.U_phi, 2)}",             **text_kw); y -= line
+        fig.text(x, y, fr"U$_{{\rm Of}}$(LV)/LV = {_fmt(upc, 0)}%",          **text_kw); y -= line
+    y -= line * 0.4
+
+    # ---- Complementary indicators block (long: spatial SI_*) -----------
+    fig.text(x, y, "Complementary", **head_kw); y -= line
+    fig.text(x, y, "Indicators",    **head_kw); y -= line * 1.05
+    fig.text(x, y, fr"SI$_{{\rm RMSE}}$ = {_fmt(agg.SI_RMSE)}",   **text_kw); y -= line
+    fig.text(x, y, fr"SI$_{{\rm B}}$ = {_fmt(agg.SI_B)}",         **text_kw); y -= line
+    fig.text(x, y, fr"SI$_{{\rm R}}$ = {_fmt(agg.SI_R)}",         **text_kw); y -= line
+    fig.text(x, y, fr"SI$_{{\rm SD}}$ = {_fmt(agg.SI_sigma)}",    **text_kw); y -= line * 1.4
+
+    # ---- Footer --------------------------------------------------------
+    fig.text(x, y, "Uncertainty definition", **head_kw); y -= line * 1.05
+    fig.text(x, y, uncertainty_def.upper(), **text_kw)
+
+
+def _fmt(v, decimals: int = 2) -> str:
+    """Pretty-format a numeric scalar; 'NaN' if not finite.
+
+    Coerces via ``float()`` first so an accidentally non-numeric value
+    fails with a clear TypeError rather than the cryptic
+    ``unsupported format string passed to <class>.__format__``.
+    """
+    try:
+        fv = float(v)
+    except (TypeError, ValueError):
+        return str(v)
+    if not np.isfinite(fv):
+        return "NaN"
+    if decimals == 0:
+        return f"{int(fv)}" if fv == int(fv) else f"{fv:g}"
+    return f"{fv:.{decimals}f}"
