@@ -113,6 +113,19 @@ class AggregateResult:
     MPI_coherence: pd.DataFrame
     MPI_coherence_pass: pd.DataFrame
 
+    # ---- Optional per-station distributions (defaulted, must come last) ----
+    # Per-station distribution behind each coherence-grid cell.
+    # Keys: (contrast, class) — values: list of (station_code, |Δ_s|) tuples.
+    # ts_report uses this to show the station-level distribution; the cell
+    # scalar in MPI_coherence is the 90th percentile of these values.
+    MPI_coherence_distributions: dict = field(default_factory=dict)
+    # Per-station distribution behind each gradient MPI.
+    # Each list contains (station_code, MPI_s) tuples for every near-source
+    # station with a finite per-station MPI. The cell scalars MPI_UT_UB and
+    # MPI_UB_RB are the 90th percentile of these per-station values.
+    MPI_UB_RB_distribution: list = field(default_factory=list)
+    MPI_UT_UB_distribution: list = field(default_factory=list)
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -380,39 +393,70 @@ def _spatial_indicators(
 def _gradient_mpi(
     per_station: List[PerStationResult],
     params_long: UncertaintyParams,
-    class_A_filter,
-    class_B_filter,
+    class_near_filter,
+    class_ref_filter,
     name: str,
-) -> float:
-    """MPI for a spatial gradient between two station classes (§7.6, Eqs. 13–14)."""
-    A = [s for s in per_station if class_A_filter(s)]
-    B = [s for s in per_station if class_B_filter(s)]
-    if len(A) < 2 or len(B) < 2:
-        logger.warning("MPI %s: insufficient stations (A=%d, B=%d); returning NaN",
-                       name, len(A), len(B))
-        return float("nan")
+) -> tuple[float, list[tuple[str, float]]]:
+    """MPI for a spatial gradient between two station classes (§3.7.3 Eqs. 13–14).
 
-    OA = np.array([s.O_bar for s in A], dtype=float)
-    MA = np.array([s.M_bar for s in A], dtype=float)
-    OB = np.array([s.O_bar for s in B], dtype=float)
-    MB = np.array([s.M_bar for s in B], dtype=float)
+    Implementation follows the same per-station-then-p90 pattern used
+    for the temporal-coherence MPIs (§3.7.3 Table 5): for each station
+    ``s`` in the "near-source" class (e.g. UT or UB), compute the
+    normalised increment vs the class-mean of the reference class
+    (e.g. UB or RB) using the station's own ``D_long``:
 
-    OA = OA[~np.isnan(OA)]
-    MA = MA[~np.isnan(MA)]
-    OB = OB[~np.isnan(OB)]
-    MB = MB[~np.isnan(MB)]
-    if OA.size < 2 or OB.size < 2 or MA.size < 2 or MB.size < 2:
-        logger.warning("MPI %s: NaN stations dropped, too few left", name)
-        return float("nan")
+        INC_obs_s   = O_s − Ō_ref
+        INC_mod_s   = M_s − M̄_ref
+        Δ_s         = | INC_mod_s − INC_obs_s |
+        MPI_s       = Δ_s / (√(1+β²) · U(Ō_s))      ← s.D_long
 
-    inc_mod = float(np.mean(MA) - np.mean(MB))
-    inc_obs = float(np.mean(OA) - np.mean(OB))
-    rmsu_A = rmsu(OA, params_long)
-    rmsu_B = rmsu(OB, params_long)
-    D_grad = _stringency(params_long.beta) * 0.5 * (rmsu_A + rmsu_B)
-    if not (np.isfinite(D_grad) and D_grad > 0):
-        return float("nan")
-    return abs(inc_mod - inc_obs) / D_grad
+    Cell scalar = percentile_90 across {MPI_s} over near-source stations.
+
+    The denominator is identical to all other §3.7 indicators
+    (MQI, TI, SI, coherence): √(1+β²)·U(Ō_s). This is the FAIRMODE
+    Guidance Document v4.0 master-formula convention.
+
+    Returns:
+        (p90, per_station_pairs) — p90 is the cell scalar, and
+        per_station_pairs is a list of (station_code, MPI_s) tuples
+        for each near-source station with a finite MPI_s, in the same
+        order as the near-source subset. ``ts_report`` uses this list
+        to show the station-level distribution behind the cell.
+    """
+    near = [s for s in per_station if class_near_filter(s)]
+    ref  = [s for s in per_station if class_ref_filter(s)]
+    if len(near) < 2 or len(ref) < 2:
+        logger.warning("MPI %s: insufficient stations (near=%d, ref=%d); returning NaN",
+                       name, len(near), len(ref))
+        return float("nan"), []
+
+    O_ref = np.array([s.O_bar for s in ref], dtype=float)
+    M_ref = np.array([s.M_bar for s in ref], dtype=float)
+    O_ref = O_ref[~np.isnan(O_ref)]
+    M_ref = M_ref[~np.isnan(M_ref)]
+    if O_ref.size < 2 or M_ref.size < 2:
+        logger.warning("MPI %s: too few finite reference-class values, NaN", name)
+        return float("nan"), []
+    O_ref_mean = float(np.mean(O_ref))
+    M_ref_mean = float(np.mean(M_ref))
+
+    # Per-station normalised increment for each near-source station.
+    per_station_pairs: list[tuple[str, float]] = []
+    for s in near:
+        if not (np.isfinite(s.O_bar) and np.isfinite(s.M_bar)
+                and np.isfinite(s.D_long) and s.D_long > 0):
+            continue
+        inc_obs = float(s.O_bar) - O_ref_mean
+        inc_mod = float(s.M_bar) - M_ref_mean
+        mpi_s = abs(inc_mod - inc_obs) / float(s.D_long)
+        per_station_pairs.append((s.station, mpi_s))
+
+    if len(per_station_pairs) < 2:
+        logger.warning("MPI %s: fewer than 2 finite near-source values, NaN", name)
+        return float("nan"), per_station_pairs
+
+    p90 = percentile_90([d for _code, d in per_station_pairs])
+    return float(p90), per_station_pairs
 
 
 def _coherence_mpi_for_cell(
@@ -420,11 +464,42 @@ def _coherence_mpi_for_cell(
     contrast: Literal["seasonal", "week", "day"],
     params_long: UncertaintyParams,
     cell_name: str,
-) -> float:
-    """One cell of the §7.7 3×3 grid (one contrast × one station-type class)."""
+) -> tuple[float, np.ndarray]:
+    """One cell of the §3.7.3 3×3 grid (one contrast × one station-type class).
+
+    Indicator definition follows the FAIRMODE Guidance Document v4.0
+    (JRC146736) §3.7.3 Table 5: the temporal-coherence MPI for each
+    (contrast, class) is normalised by
+
+        D = √(1 + β²_long) · RMSU_O̅
+
+    — i.e. the same master-formula denominator as the MQI and the
+    TI/SI complementary indicators. Note this is the Guidance
+    Document convention; the IDL DTL code uses ``β·U(O̅)`` (without
+    the √(1+β²) factor), which differs by a factor of √(1+β²)/β.
+    The Guidance Document is the authoritative reference.
+
+    For each station ``s`` in the class, we compute the normalised
+    per-station gradient
+
+        Δ_s = | (M_high_s − O_high_s) − (M_low_s − O_low_s) |
+              / ( √(1 + β²) · U(Ō_s) )
+
+    using each station's own U(Ō_s) (matching what DTL does
+    operationally inside the per-station loop), then return the
+    90th-percentile across stations of that class via Eq. 5 of the
+    Guidance Document — the same percentile rule that governs every
+    other p90 indicator in the document.
+
+    Returns:
+        (p90, per_station_values) — p90 is the cell scalar, and
+        per_station_values is the vector of |Δ_s| (one per station, in
+        the same order as ``per_station_subset``); ``ts_report`` uses
+        this vector to show the station-level distribution.
+    """
     if len(per_station_subset) < 2:
         logger.warning("MPI coherence cell %s: fewer than 2 stations, NaN", cell_name)
-        return float("nan")
+        return float("nan"), np.array([], dtype=float)
 
     if contrast == "seasonal":
         obs_vals = np.array([s.dWS_obs for s in per_station_subset], dtype=float)
@@ -438,38 +513,57 @@ def _coherence_mpi_for_cell(
     else:
         raise ValueError(contrast)
 
-    finite = ~(np.isnan(obs_vals) | np.isnan(mod_vals))
-    if finite.sum() < 2:
-        logger.warning("MPI coherence cell %s: fewer than 2 paired finite values, NaN", cell_name)
-        return float("nan")
+    # Per-station denominator D_s = √(1 + β²) · U(Ō_s) — same master formula
+    # as MQI / TI / SI (Guidance Document §3.7.3 Table 5).
+    # ``s.D_long`` was computed in compute_per_station() as exactly this
+    # quantity (line 279: D_long = _stringency(β_long) * rmsu_long, with
+    # rmsu collapsing to U(Ō_s) for the single annual-mean input), so we
+    # reuse it directly.
+    D_per_station = np.array([s.D_long for s in per_station_subset], dtype=float)
 
-    delta_obs = float(np.mean(obs_vals[finite]))
-    delta_mod = float(np.mean(mod_vals[finite]))
+    # Per-station normalised gradient |Δm − Δo| / D_s.
+    finite = (~np.isnan(obs_vals) & ~np.isnan(mod_vals)
+              & ~np.isnan(D_per_station) & (D_per_station > 0))
+    per_station_norm = np.full(len(per_station_subset), np.nan, dtype=float)
+    if finite.any():
+        per_station_norm[finite] = (
+            np.abs(mod_vals[finite] - obs_vals[finite]) / D_per_station[finite]
+        )
 
-    # RMSU_O over the class stations' annual means.
-    O_bars = np.array([s.O_bar for s in per_station_subset], dtype=float)
-    O_bars = O_bars[~np.isnan(O_bars)]
-    if O_bars.size == 0:
-        return float("nan")
-    rmsu_class = rmsu(O_bars, params_long)
-    D_class = _stringency(params_long.beta) * rmsu_class
-    if not (np.isfinite(D_class) and D_class > 0):
-        return float("nan")
-    return abs(delta_mod - delta_obs) / D_class
+    finite_norm = per_station_norm[~np.isnan(per_station_norm)]
+    if finite_norm.size < 2:
+        logger.warning(
+            "MPI coherence cell %s: fewer than 2 paired finite values, NaN",
+            cell_name,
+        )
+        return float("nan"), per_station_norm
+
+    p90 = percentile_90(finite_norm.tolist())
+    return float(p90), per_station_norm
 
 
 def _coherence_grid(
     per_station: List[PerStationResult],
     params_long: UncertaintyParams,
     is_short_hourly: bool,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Build the 3×3 grid of §7.7 MPIs and pass-fail flags."""
+) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """Build the 3×3 grid of §7.7 MPIs, pass-fail flags, and the per-station
+    distribution behind every cell.
+
+    Returns:
+        values: DataFrame[contrast, class] → cell p90 (DTL convention)
+        passes: DataFrame[contrast, class] → True/False/<NA>
+        distributions: dict[(contrast, class) → list of (station_code, |Δ_s|)]
+            Used by ts_report to show the station-level distribution behind
+            each cell.
+    """
     contrasts = ["seasonal", "week", "day"]
     classes = ["industry", "traffic", "background"]
     class_to_st = {"industry": "industrial", "traffic": "traffic", "background": "background"}
 
     values = pd.DataFrame(index=contrasts, columns=classes, dtype=float)
     passes = pd.DataFrame(index=contrasts, columns=classes, dtype=object)
+    distributions: dict = {}
 
     for cls_lbl in classes:
         st_value = class_to_st[cls_lbl]
@@ -480,12 +574,20 @@ def _coherence_grid(
                 # NaN by definition for non-hourly aggregations.
                 values.loc[contrast, cls_lbl] = float("nan")
                 passes.loc[contrast, cls_lbl] = pd.NA
+                distributions[(contrast, cls_lbl)] = []
                 continue
-            v = _coherence_mpi_for_cell(subset, contrast, params_long, cell_name)
+            v, per_station_vec = _coherence_mpi_for_cell(
+                subset, contrast, params_long, cell_name
+            )
             values.loc[contrast, cls_lbl] = v
             passes.loc[contrast, cls_lbl] = (v <= 1.0) if np.isfinite(v) else pd.NA
+            distributions[(contrast, cls_lbl)] = [
+                (s.station, float(d))
+                for s, d in zip(subset, per_station_vec)
+                if np.isfinite(d)
+            ]
 
-    return values, passes
+    return values, passes, distributions
 
 
 def aggregate(
@@ -518,11 +620,17 @@ def aggregate(
     def _is_ut(s):
         return s.station_type == "traffic" and s.area_type == "urban"
 
-    mpi_ub_rb = _gradient_mpi(per_station, params_long, _is_ub, _is_rb, "UB-RB")
-    mpi_ut_ub = _gradient_mpi(per_station, params_long, _is_ut, _is_ub, "UT-UB")
+    mpi_ub_rb, mpi_ub_rb_dist = _gradient_mpi(
+        per_station, params_long, _is_ub, _is_rb, "UB-RB"
+    )
+    mpi_ut_ub, mpi_ut_ub_dist = _gradient_mpi(
+        per_station, params_long, _is_ut, _is_ub, "UT-UB"
+    )
 
     # Temporal-coherence grid (§7.7).
-    coh_vals, coh_pass = _coherence_grid(per_station, params_long, is_short_hourly)
+    coh_vals, coh_pass, coh_dists = _coherence_grid(
+        per_station, params_long, is_short_hourly
+    )
 
     def _ok(x, abs_check=False):
         if not np.isfinite(x):
@@ -541,6 +649,9 @@ def aggregate(
         SI_R=si["SI_R"], SI_R_pass=_ok(si["SI_R"]),
         SI_sigma=si["SI_sigma"], SI_sigma_pass=_ok(si["SI_sigma"], abs_check=True),
         MPI_UB_RB=mpi_ub_rb, MPI_UB_RB_pass=_ok(mpi_ub_rb),
+        MPI_UB_RB_distribution=mpi_ub_rb_dist,
         MPI_UT_UB=mpi_ut_ub, MPI_UT_UB_pass=_ok(mpi_ut_ub),
+        MPI_UT_UB_distribution=mpi_ut_ub_dist,
         MPI_coherence=coh_vals, MPI_coherence_pass=coh_pass,
+        MPI_coherence_distributions=coh_dists,
     )
