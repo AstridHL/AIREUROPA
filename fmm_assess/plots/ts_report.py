@@ -68,18 +68,39 @@ def plot_ts_report(
     rows.append(("SI_B",     [agg.SI_B],     agg.SI_B,     agg.SI_B_pass,    True))
     rows.append(("SI_R",     [agg.SI_R],     agg.SI_R,     agg.SI_R_pass,    False))
     rows.append(("SI_σ",     [agg.SI_sigma], agg.SI_sigma, agg.SI_sigma_pass, True))
-    rows.append(("MPI_UT-UB", [agg.MPI_UT_UB], agg.MPI_UT_UB, agg.MPI_UT_UB_pass, False))
-    rows.append(("MPI_UB-RB", [agg.MPI_UB_RB], agg.MPI_UB_RB, agg.MPI_UB_RB_pass, False))
+
+    # Gradient MPIs are now per-station-then-p90 (§3.7.3 Eqs. 13–14, with
+    # √(1+β²)·U(Ō_s) denominator). The distributions on the aggregate
+    # give one MPI per near-source station, so the row shows the same
+    # distribution + p90 marker style as TI rows and the coherence grid.
+    ut_ub_dist = [d for _code, d in getattr(agg, "MPI_UT_UB_distribution", []) or []]
+    ub_rb_dist = [d for _code, d in getattr(agg, "MPI_UB_RB_distribution", []) or []]
+    if not ut_ub_dist:
+        ut_ub_dist = [agg.MPI_UT_UB]
+    if not ub_rb_dist:
+        ub_rb_dist = [agg.MPI_UB_RB]
+    rows.append(("MPI_UT-UB", ut_ub_dist, agg.MPI_UT_UB, agg.MPI_UT_UB_pass, False))
+    rows.append(("MPI_UB-RB", ub_rb_dist, agg.MPI_UB_RB, agg.MPI_UB_RB_pass, False))
 
     # Coherence grid (9 cells appended as rows).
+    # Per-station distributions are stored on agg.MPI_coherence_distributions
+    # so the rows show the spread of |Δ_s| across stations, with the p90
+    # marker at the cell scalar (matching DTL behaviour).
     grid_vals = agg.MPI_coherence
+    grid_dists = getattr(agg, "MPI_coherence_distributions", {}) or {}
     for contrast in ("seasonal", "week", "day"):
         for cls in ("industry", "traffic", "background"):
             v = grid_vals.loc[contrast, cls]
             v = float(v) if v is not None else float("nan")
             label = f"{contrast[:4]} ({cls[:3]})"
             passes = bool(v <= 1.0) if np.isfinite(v) else False
-            rows.append((label, [v], v, passes, False))
+            # Pull the per-station |Δ_s| values (one per station in the class)
+            # so this row shows the same distribution + p90 marker style as
+            # the TI rows above.
+            station_vals = [d for _code, d in grid_dists.get((contrast, cls), [])]
+            if not station_vals:
+                station_vals = [v]  # graceful fallback if distribution missing
+            rows.append((label, station_vals, v, passes, False))
 
     # Plot.
     n_rows = len(rows)

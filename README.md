@@ -3,33 +3,44 @@
 Python port of the FAIRMODE **DeltaToolLight** assessment workflow, faithful
 to:
 
-- **JRC146736** — *FAIRMODE Guidance Document on Modelling Quality Objectives
-  and Benchmarking* (Thunis et al., 2026), v4.0 / 2026-05-06.
+- **JRC146736** — *FAIRMODE Guidance Document on Modelling Quality
+  Objectives and Benchmarking* (Thunis et al., 2026), v4.0 / 2026-05-06.
 - The **`mqor` R package** (numerical reference).
 - **Directive (EU) 2024/2881** (AAQD).
 
 Computes every indicator from §3.3, §3.4, §3.7.1, §3.7.2 and §3.7.3 of the
 Guidance Document and renders eight diagnostic diagrams.
 
-## Indicators
+---
 
-| Group              | Indicators                                            |
-|--------------------|-------------------------------------------------------|
-| Modelling Quality  | `MQI_short`, `MQI_long`                               |
-| Temporal MPIs      | `TI_B`, `TI_R`, `TI_σ`                                |
-| Spatial MPIs       | `SI_RMSE`, `SI_B`, `SI_R`, `SI_σ`                     |
-| Spatial gradients  | `MPI_UB-RB`, `MPI_UT-UB`                              |
-| Temporal coherence | `MPI_seasonal/week/day × {industry, traffic, background}` |
+# Part 1 — Using the tool
 
-**Master formula (mqor convention).** Every indicator denominator is
+## Install
 
-```
-D = sqrt(1 + β²) · RMSU_O
+```bash
+pip install numpy pandas scipy matplotlib netCDF4 xarray PyYAML pydantic
+# then drop the fmm_assess folder somewhere on PYTHONPATH, or:
+pip install -e .
 ```
 
-applied identically for AAQD and CEN. The *only* thing that differs between
-`uncertainty_def: aaqd` and `uncertainty_def: cen` is the shape of `U(O)` —
-piecewise (AAQD, Guidance §3.3) vs smooth (CEN, Guidance Annex 1).
+Python ≥ 3.10. Tested with `numpy 2.x`, `pandas 2.x`, `pydantic 2.x`.
+
+## Run from Spyder
+
+1. Edit `run.yaml` (see comments inline; spec §4.4).
+2. Open `fmm_assess/cli.py`, set `CONFIG_PATH` to your run.yaml.
+3. Press **F5**.
+
+Figures appear in the Plots pane and on disk under `outputs.dir`.
+
+## Run from IPython
+
+```python
+from fmm_assess.pipeline import run_assessment
+res = run_assessment("./run.yaml")
+print(res.aggregate.MQI_short_p90, res.aggregate.MQO_short_pass)
+print(res.aggregate.MPI_coherence.round(3))
+```
 
 ## Supported pollutants and time resolutions
 
@@ -85,33 +96,6 @@ column in the table above). Existing YAMLs that don't set
 
 Typos fail loudly: `resolution_short: weekly` produces a `KeyError`
 naming the offending value — no silent fallback to a different row.
-
-## Install
-
-```bash
-pip install numpy pandas scipy matplotlib netCDF4 xarray PyYAML pydantic
-# then drop the fmm_assess folder somewhere on PYTHONPATH, or:
-pip install -e .
-```
-
-Python ≥ 3.10. Tested with `numpy 2.x`, `pandas 2.x`, `pydantic 2.x`.
-
-## Run from Spyder
-
-1. Edit `run.yaml` (see comments inline; spec §4.4).
-2. Open `fmm_assess/cli.py`, set `CONFIG_PATH` to your run.yaml.
-3. Press **F5**.
-
-Figures appear in the Plots pane and on disk under `outputs.dir`.
-
-## Run from IPython
-
-```python
-from fmm_assess.pipeline import run_assessment
-res = run_assessment("./run.yaml")
-print(res.aggregate.MQI_short_p90, res.aggregate.MQO_short_pass)
-print(res.aggregate.MPI_coherence.round(3))
-```
 
 ## Inputs
 
@@ -223,3 +207,534 @@ See `TECH_SPEC_fmm_assess.md` for the full specification.
   fire whenever the effective short-term resolution is `hourly` (NO2 and
   SO2 by default, plus any future hourly pollutant) and are NaN
   otherwise.
+
+---
+
+# Part 2 — Indicators and plots reference
+
+This part documents every quantity fmm_assess computes and every figure
+it produces, with formulas, conventions and a brief reading guide for
+each one. The mathematical reference is the FAIRMODE Guidance Document
+v4.0 (JRC146736). Cross-references like *§3.7.1* point to that document.
+
+## 2.1 Foundations
+
+### Notation
+
+For station *s* and time-step *t* (hourly or daily, depending on the
+short-term aggregation):
+
+- `O_t` — observed concentration at time *t* (µg/m³)
+- `M_t` — modelled concentration at time *t* (µg/m³)
+- `Ō_s`, `M̄_s` — annual mean of obs / model at station *s*
+- `σ_O`, `σ_M` — temporal standard deviation of obs / model at station *s*
+- `R` — Pearson correlation between obs and model at station *s*
+- `BIAS = mean(M − O)`, `RMSE`, `CRMSE` — paired statistics (formulas
+  in §2.2)
+- `β_short`, `β_long` — stringency factors (AAQD Table 1)
+- `U_O(O)` — maximum measurement uncertainty function (§2.3)
+- `RMSU_O` — root-mean-square of `U_O(O_t)` over the time series
+
+The bar (e.g. `Ō`) means *temporal* mean at a station; the superscript
+*sp* (e.g. `σ_Ō^sp`) means *spatial* statistic across the network's
+station means.
+
+### Two time scales
+
+Every indicator is computed for one of two terms:
+
+- **Short term** — at each station, from the time series of hourly or
+  daily values. Captures whether the model gets the timing of
+  variations right. Uses `β_short`.
+- **Long term** — at each station, from a single annual-mean value.
+  Captures whether the model gets the absolute level right. Uses
+  `β_long`.
+
+For some indicators only one term is meaningful (e.g. the spatial
+indicators SI_* are only defined for the long term, since they look
+across stations).
+
+### Master formula (the same denominator for everything)
+
+Every indicator in fmm_assess uses the same denominator from §3.3 of the
+Guidance Document:
+
+$$
+D \;=\; \sqrt{1 + \beta^2} \;\cdot\; \mathrm{RMSU}_O
+$$
+
+with `β = β_short` for short-term indicators and `β = β_long` for
+long-term indicators. This factor `√(1+β²)` is the *stringency*
+adjustment: it scales the uncertainty so that a model just within the
+acceptable observation-plus-model error budget has indicator value = 1.
+The pass/fail threshold is therefore **`indicator ≤ 1`** for every
+indicator. The §3.7.3 coherence MPIs and the §3.7.2 gradient MPIs use
+each station's own `U_O(Ō_s)` per-station — same formula, evaluated at
+that station's annual mean.
+
+### 90th-percentile rule (Eq. 5)
+
+Most indicators come back as one value per station. To produce a single
+network-level summary, fmm_assess takes the **90th percentile across
+stations**, using the linear-interpolation formula from §3.4 Eq. 5:
+
+```
+N90 = floor(0.9 · N)
+D90 = 0.9 · N − N90
+p90 = sorted_vals[N90 − 1]
+      + D90 · (sorted_vals[N90] − sorted_vals[N90 − 1])
+```
+
+(The R-style 1-indexing in the Guidance Document is translated to
+0-indexed Python by shifting by 1; verified to match `mqor::mqo_percentile`
+exactly.)
+
+## 2.2 Core paired statistics
+
+These are the building blocks. Every indicator below is some
+combination of these quantities and `D`.
+
+| Quantity | Formula | Notes |
+|---|---|---|
+| `BIAS` | `mean(M − O)` | Signed; positive ⇒ model over-predicts on average. |
+| `RMSE` | `√(mean((M − O)²))` | Total error magnitude. |
+| `CRMSE` | `√(mean(((M − M̄) − (O − Ō))²))` | "Centred" RMSE — error after removing both means. |
+| `σ_O`, `σ_M` (temporal) | `√(mean((x − x̄)²))`, ddof = 0 | Population estimator (mqor `term="short"`). |
+| `σ_Ō^sp`, `σ_M̄^sp` (spatial) | `√(Σ(x − x̄)² / (N − 1))`, ddof = 1 | Sample estimator (mqor `term="long"`). |
+| `R` | Pearson correlation, `np.corrcoef(M, O)[0,1]` | Linear correlation, range −1 to +1. |
+
+The three are linked by the Pythagoras identity used throughout the
+Guidance Document:
+
+$$
+\mathrm{RMSE}^2 \;=\; \mathrm{BIAS}^2 \;+\; \mathrm{CRMSE}^2
+\;=\; \mathrm{BIAS}^2 \;+\; \sigma_O^2 + \sigma_M^2 - 2\sigma_O\sigma_M R
+$$
+
+This identity is what makes the MQI decomposable into three independent
+temporal MPIs (TI_B, TI_R, TI_σ) — see §2.5.
+
+## 2.3 Measurement uncertainty `U_O(O)`
+
+The denominator `D` depends on a curve `U_O(O)` giving the expected
+measurement uncertainty as a function of concentration. fmm_assess
+implements both definitions in the Guidance Document:
+
+### AAQD piecewise (Guidance §3.3)
+
+Two-segment linear curve from `U_∅` at `O = 0` to a fixed relative
+uncertainty above the limit value `LV`:
+
+$$
+U_O(O) \;=\; \begin{cases}
+U_\emptyset + O \cdot \dfrac{U_{O,\text{fix}}(LV) - U_\emptyset}{LV} & O \le LV \\[4pt]
+O \cdot \dfrac{U_{O,\text{fix}}(LV)}{LV} & O > LV
+\end{cases}
+$$
+
+For short-term PM10, PM2.5, O3, NO2, SO2 and CO the AAQD prescribes
+specific `U_∅` values (4, 3, 10, 3, 5 µg/m³ and 0.5 mg/m³ respectively);
+for everything else `U_∅ = U_{O,fix}(LV)`. Parameters live in
+`data/uncertainty_aaqd.csv`.
+
+### CEN smooth (Guidance Annex 1, Eq. 21)
+
+Smooth combination of a proportional and a non-proportional component,
+controlled by `α`:
+
+$$
+U_O(O) \;=\; U_{O,r}(RV) \;\cdot\; \sqrt{(1 - \alpha^2)\,O^2 \;+\; \alpha^2\,RV^2}
+$$
+
+Reduces to `α·U_O,r(RV)·RV` at `O = 0` and to `U_O,r(RV)·O` for very
+large `O`. Parameters live in `data/uncertainty_cen.csv` (verbatim
+copy of `mqor::default_params`).
+
+### RMSU
+
+For a time series of length `N`:
+
+$$
+\mathrm{RMSU}_O \;=\; \sqrt{\tfrac{1}{N} \sum_{t=1}^{N} U_O(O_t)^2}
+$$
+
+For a single annual-mean value `Ō`, `RMSU_O` collapses to `U_O(Ō)`.
+
+## 2.4 Modelling Quality Indicator (MQI) — §3.3
+
+The MQI is the headline indicator: it quantifies the total discrepancy
+between modelled and observed concentrations, normalised by the
+acceptable uncertainty budget. It comes in two flavours.
+
+### Short-term MQI (§3.3 Eq. 1)
+
+For each station, from the hourly/daily time series:
+
+$$
+\mathrm{MQI}^{\text{short}}_s \;=\; \frac{\mathrm{RMSE}_s}{\sqrt{1 + \beta_{\text{short}}^2}\;\mathrm{RMSU}_{O,s}}
+$$
+
+### Long-term MQI (§3.3 Eq. 3)
+
+For each station, from the single annual-mean pair `(M̄_s, Ō_s)`:
+
+$$
+\mathrm{MQI}^{\text{long}}_s \;=\; \frac{|\bar{M}_s - \bar{O}_s|}{\sqrt{1 + \beta_{\text{long}}^2}\;U_O(\bar{O}_s)}
+$$
+
+### Network-level summary and MQO (§3.4)
+
+The Modelling Quality Objective is:
+
+$$
+\mathrm{MQI}^{\text{short}}_{90} \le 1 \quad\text{and}\quad \mathrm{MQI}^{\text{long}}_{90} \le 1
+$$
+
+where the *90* subscript means the 90th percentile across stations
+using Eq. 5. For each term, the network passes if at least 90% of
+stations have `MQI ≤ 1`.
+
+**How to interpret.** An MQI of 0 means perfect agreement; an MQI of 1
+means the model error is exactly at the acceptable uncertainty limit;
+an MQI greater than 1 means the model exceeds the uncertainty budget at
+that station. The 90th-percentile rule allows for a small fraction of
+poorly-modelled stations (network design constraints, atypical sites)
+without invalidating the whole assessment.
+
+## 2.5 Complementary temporal MPIs (TI_*) — §3.7.1
+
+The MQI condenses three independent skills (bias, correlation,
+amplitude) into one number. The TI_* triplet *decomposes* the
+short-term MQI into those three skills:
+
+$$
+(\mathrm{MQI}^{\text{short}}_s)^2 \;=\; \mathrm{TI}_B^2 + \mathrm{TI}_R^2 + \mathrm{TI}_\sigma^2
+$$
+
+with denominator `D_short = √(1+β²_short) · RMSU_O`:
+
+| Indicator | Formula | Sign | What it captures |
+|---|---|---|---|
+| `TI_B` | `BIAS / D_short` | signed | systematic offset (over/under-prediction) |
+| `TI_R` | `√(2·σ_O·σ_M·(1−R)) / D_short` | ≥ 0 | timing skill (low R inflates this) |
+| `TI_σ` | `(σ_M − σ_O) / D_short` | signed | amplitude skill (model too smooth → negative; too noisy → positive) |
+
+### MPC
+
+`MPC: |TI_B|_90 ≤ 1, |TI_R|_90 ≤ 1, |TI_σ|_90 ≤ 1` (Eq. 5 with absolute
+values).
+
+**Reading guide.** When `MQI > 1`, the TI_* triplet tells you *why*. A
+high `TI_B` and low `TI_R`, `TI_σ` means the model has a systematic
+offset but otherwise tracks the variations correctly — typically an
+emission-inventory issue. A high `TI_σ` means the model is too smooth
+or too noisy in amplitude — typically a mixing-height or
+chemistry-mechanism issue. A high `TI_R` means the model gets the
+*timing* wrong — typically a meteorology issue, a clock-offset bug, or
+a wrong diurnal-cycle parameterisation.
+
+## 2.6 Complementary spatial MPIs (SI_*) — §3.7.2
+
+To assess how well the model reproduces *spatial* variation across the
+network, fmm_assess first reduces each station to its annual mean and
+then computes the same statistics — but *across* stations rather than
+*along* time. The denominator uses `β_long`:
+
+$$
+D^{\text{sp}} \;=\; \sqrt{1 + \beta_{\text{long}}^2}\;\mathrm{RMSU}_{\bar{O}^{\text{sp}}}
+$$
+
+| Indicator | Formula | Sign |
+|---|---|---|
+| `SI_RMSE` | `RMSE^sp / D^sp` | ≥ 0 |
+| `SI_B` | `BIAS^sp / D^sp` | signed |
+| `SI_R` | `√(2·σ_Ō^sp·σ_M̄^sp·(1−R^sp)) / D^sp` | ≥ 0 |
+| `SI_σ` | `(σ_M̄^sp − σ_Ō^sp) / D^sp` | signed |
+
+These are **single scalars per run**, not per-station — they describe
+the network as a whole. There is no 90th-percentile step because there's
+only one value to begin with.
+
+**Reading guide.**
+
+- `SI_B`: does the model systematically over- or under-predict across
+  the network as a whole? Positive ⇒ all stations modelled too high.
+- `SI_R`: does the spatial *pattern* match? A low correlation means
+  the model puts the hotspots in the wrong places.
+- `SI_σ`: does the network have the right *spatial spread*? A negative
+  value means the model gives almost the same concentration at every
+  station while the observations show clear gradients.
+- `SI_RMSE`: the total spatial error budget — combines all three above.
+
+## 2.7 Spatial gradient MPIs (UT-UB, UB-RB) — §3.7.2
+
+These check whether the model reproduces *expected* gradients between
+station types — e.g. urban-traffic vs urban-background (UT-UB) and
+urban-background vs rural-background (UB-RB).
+
+Per-station-then-p90 implementation: for each station *s* in the
+"near-source" class (UT for UT-UB, UB for UB-RB), compute the
+normalised increment vs the **mean** of the reference class:
+
+$$
+\mathrm{MPI}^{\text{grad}}_s \;=\; \frac{|(\bar{M}_s - \bar{M}_{\text{ref}}) - (\bar{O}_s - \bar{O}_{\text{ref}})|}{\sqrt{1 + \beta_{\text{long}}^2}\;U_O(\bar{O}_s)}
+$$
+
+The cell scalar is the **90th percentile** across the near-source
+stations. Each near-source station produces its own MPI; `ts_report.png`
+shows the per-station distribution behind every cell scalar.
+
+**Reading guide.** A high UT-UB MPI means the modelled traffic-vs-
+background contrast does not match observations — usually a sign of
+unresolved street-canyon effects or a misspecified emission inventory
+for road transport. A high UB-RB MPI means the modelled urban-vs-rural
+contrast is off — typically a regional-background or urban-emissions
+issue.
+
+## 2.8 Temporal-coherence MPIs (3×3 grid) — §3.7.3
+
+These check whether the model reproduces three temporal *contrasts*
+that matter for policy:
+
+- **Seasonal** — winter (DJF) minus summer (JJA) means.
+- **Week vs weekend** — weekday minus weekend means.
+- **Day vs night** — 10:00–18:00 minus 22:00–06:00 means (local time;
+  hourly aggregation only).
+
+Each contrast is split by station type (industry, traffic, background),
+giving a **3×3 grid**. For each station *s* in a given (contrast, class)
+cell:
+
+$$
+\Delta_s \;=\; \frac{\left|(\bar{M}^{\text{high}}_s - \bar{O}^{\text{high}}_s) - (\bar{M}^{\text{low}}_s - \bar{O}^{\text{low}}_s)\right|}{\sqrt{1 + \beta_{\text{long}}^2}\;U_O(\bar{O}_s)}
+$$
+
+(where "high/low" are e.g. winter/summer or weekday/weekend). The cell
+scalar is `percentile_90` across the class's stations.
+
+**Reading guide.** A high seasonal-background MPI suggests the model
+gets the seasonal cycle of regional-background concentrations wrong —
+e.g. wintertime stagnation under-resolved, or summertime O3
+chemistry off. A high week-traffic MPI suggests the model's weekday
+emission profile for road transport is misspecified. A high day-night
+background MPI flags issues with the model's mixing-height or
+nocturnal-boundary-layer scheme.
+
+## 2.9 Plots — what each one shows and how to read it
+
+fmm_assess produces eight diagrams per run. Several have side-panels
+matching a consistent visual style; this section explains what to look
+for in each one.
+
+### 2.9.1 `target.png` — short-term Target plot (§3.6.2)
+
+**What it shows.** One dot per station on the dimensionless Target
+diagram. The axes are `TI_CRMSE` (x, signed by σ/R dominance) and
+`TI_BIAS` (y). The grey unit disc is the MQO-fulfilment zone — points
+inside have `MQI_short ≤ 1`. Side panel lists:
+
+- `MQI_short,90th` and `MQI_long,90th` with pass/fail (green if ≤ 1,
+  red if > 1).
+- Uncertainty parameters used (α, β, RV, U_Or(RV) for CEN; β, LV,
+  U_φ, U_Of(LV)/LV for AAQD).
+- The three temporal MPIs `TI_B`, `TI_R`, `TI_σ`.
+- Uncertainty definition footer (AAQD / CEN).
+
+**How to read.**
+
+- **Dots inside the disc** → model passes the MQO at that station.
+- **Dots outside the disc** → model fails the MQO at that station.
+- **Quadrant location** tells you the *failure mode*:
+  - Right half ⇒ amplitude error dominates (σ).
+  - Left half ⇒ timing error dominates (R).
+  - Upper half ⇒ positive bias (model > obs).
+  - Lower half ⇒ negative bias.
+- The MQO passes overall if at least 90% of dots are inside the disc.
+
+### 2.9.2 `scatter.png` — long-term Scatter plot (§3.6.1)
+
+**What it shows.** One dot per station: x = observed annual mean, y =
+modelled annual mean. A black 1:1 line through the origin marks
+perfect agreement; a light-blue acceptance corridor (bounded by curved
+blue edges at `O ± √(1+β²)·U_O(O)`) marks the MQO-fulfilment region for
+the long term. Side panel mirrors the target plot but for the long
+term: MQI_long pass/fail (green/red), uncertainty parameters with
+`_long` subscripts, and the four spatial indicators SI_RMSE, SI_B,
+SI_R, SI_σ.
+
+**How to read.**
+
+- **Dot on the 1:1 line** → model gets the annual mean exactly right at
+  that station.
+- **Dot above the line** → model over-predicts the annual mean.
+- **Dot below the line** → model under-predicts.
+- **Dot inside the blue corridor** → model passes `MQI_long ≤ 1` at
+  that station.
+- **Dot outside the corridor** → model fails the long-term MQO at that
+  station.
+- The corridor widens with concentration: lower concentrations have
+  larger relative uncertainty, so larger absolute deviations are
+  tolerated at high `O`.
+
+### 2.9.3 `radar.png` — Radar plot (GMD 18 4231 2025)
+
+**What it shows.** A 19-axis polar plot, one axis per indicator,
+ordered (clockwise from top) following de Meij et al. (2025, GMD):
+MQI_HD, MQI_YR, TI_B, TI_R, TI_σ, then the nine coherence axes (W-S
+× {T,I,B}, Wk-We × {T,I,B}, D-N × {T,I,B}), then the spatial MPIs
+(SI_B, SI_R, SI_σ), then the spatial gradients (UT-UB, UB-RB). The
+pale-grey unit disc marks the MPC-fulfilment region. Side panel: N
+stations, year, pollutant, both short- and long-term uncertainty
+parameters, MQI pass/fail (green/red), and uncertainty definition.
+
+**How to read.**
+
+- **Polygon entirely inside the unit disc** → every indicator passes
+  its MPC. Good model performance across the board.
+- **Polygon spikes that cross the unit boundary** → those specific
+  indicators fail their MPC. Read the axis label to know which.
+- The radar is a **diagnostic dashboard**: one glance tells you which
+  family of errors dominates. If the polygon spikes only in the
+  coherence axes (seas/week/day), the model has a *temporal-pattern*
+  problem; if it spikes only in the spatial axes (SI_*, UT-UB, UB-RB),
+  the model has a *spatial-pattern* problem.
+
+### 2.9.4 `ts_report.png` — Temporal-Spatial Report (§9.3)
+
+**What it shows.** Horizontal-bar diagram, one row per indicator. The
+green band marks `|x| ≤ 1` (MPC-fulfilment). Within each row:
+
+- **TI_B / TI_R / TI_σ rows** — one blue dot per station; ≥ 15
+  stations switches to a Tukey box (quartiles + whiskers).
+- **SI_* rows** — single dot at the run-level scalar.
+- **MPI_UT-UB / MPI_UB-RB rows** — one dot per near-source station,
+  showing the per-station distribution behind the cell scalar.
+- **9 coherence-grid rows** — one dot per station in the class,
+  showing the per-station `|Δ_s|` values.
+- **Black vertical tick** in every row marks the 90th-percentile (the
+  cell scalar). The rightmost column prints this value in green
+  (MPC fulfilled) or red (failed).
+
+**How to read.** The plot answers two questions at once:
+
+1. *Is each indicator under control?* — look at where the black p90
+   tick lands relative to the green/red boundary at `x = 1`.
+2. *Why?* — look at the distribution of dots. A tight cluster around
+   the p90 means consistent behaviour across the network. A wide
+   spread means heterogeneous behaviour: some stations are fine, others
+   are problematic. Use the spread to decide whether the cell-level
+   pass/fail is robust or driven by a few outlier stations.
+
+### 2.9.5 `taylor.png` — Assessment Taylor Plot (§9.5)
+
+**What it shows.** Quarter-circle Taylor diagram with normalised
+`σ_M/σ_O` on both axes and correlation as the angular coordinate. One
+red dot per station. The black `×` at (1, 0) is the reference (perfect
+agreement). Iso-CRMSE dotted arcs are centred on the `×`. Footer
+shows the median across stations of `σ_M/σ_O`, correlation, and
+`CRMSE/σ_O`. The bottom row tabulates station counts by
+(area × station-type): UT, UB, UI, RT, RI, RB, ST, SI, SB, NbStats.
+
+**How to read.**
+
+- **Distance from origin** → does the model have the right *amplitude*?
+  Dots on the 1.0 arc match the observed variability; dots inside are
+  too smooth; dots outside are too noisy.
+- **Angle from the horizontal axis** → does the model get the *timing*
+  right? Dots close to the right axis have high correlation; dots
+  toward the top of the quadrant have low correlation.
+- **Distance from the `×`** → total residual error. Dots close to the
+  `×` are well-modelled stations.
+- The Taylor plot is **blind to bias** (it uses centred RMSE). Check
+  the scatter or bars plot for bias information.
+
+### 2.9.6 `scatter_dyneval.png` — Dynamic-Evaluation Scatter (§9.6)
+
+**What it shows.** Up to three panels — one per temporal contrast
+(Winter-Summer, Weekdays-Weekend, Day-Night). The third panel only
+appears for hourly aggregation. Each panel:
+
+- x-axis = observed Δ (e.g. winter mean minus summer mean) at each
+  station.
+- y-axis = modelled Δ at each station.
+- Dashed grey 1:1 line through the origin.
+- Dots coloured by station type.
+- Pearson R across stations annotated in the corner.
+
+Side panel: cross-station R for each contrast, run metadata, and
+station-type legend.
+
+**How to read.**
+
+- **Dot on the 1:1 line** → model gets the rhythm size right at that
+  station.
+- **Dot above the line** → model exaggerates the rhythm.
+- **Dot below the line** → model underestimates the rhythm.
+- **High R, dots off the line** → model gets the *ranking* of stations
+  right but the absolute rhythm size wrong (often an emissions issue).
+- **Low R** → no relationship between modelled and observed rhythms (a
+  serious diagnostic, usually a meteorology or chemistry issue).
+- **Colour clusters** (all dots of one station type off in the same
+  direction) → station-type-specific problem; check the corresponding
+  emission profile.
+
+### 2.9.7 `bars.png` — Bar plot (§9.7)
+
+**What it shows.** Vertical bars per station: observation annual mean
+(grey bars). Coloured dots overlaid: model annual mean. Stations are
+grouped/coloured by station type or area type. Useful for visualising
+the absolute value of bias at each individual site.
+
+**How to read.**
+
+- **Dot above the bar** → model over-predicts at that station.
+- **Dot below the bar** → model under-predicts.
+- Combine with `target.png` (which is normalised) to distinguish
+  absolute from normalised performance.
+
+### 2.9.8 `timeseries_<station>.png` — Time series (§9.8)
+
+**What it shows.** One figure per requested station: hourly (or daily)
+observations in black, model in colour, overlaid over the full year.
+Useful for visualising specific pollution events, model spin-up
+behaviour, or seasonal patterns at a single site.
+
+**How to read.** This is the most diagnostic plot but the slowest to
+read. Use it to investigate specific stations flagged by the radar/
+target/ts_report — e.g. a station with very high `TI_R` shows
+desynchronised peaks in this plot.
+
+## 2.10 Reading the indicator outputs
+
+The three CSV files in `out/` give the raw numbers behind every plot:
+
+- **`per_station_<run>.csv`** — one row per station. Columns: station
+  code, type, area, count of valid time-steps, `BIAS`, `RMSE`, `σ_O`,
+  `σ_M`, `R`, `CRMSE`, `Ō`, `M̄`, `D_short`, `D_long`, `MQI_short`,
+  `MQI_long`, `TI_B`, `TI_R`, `TI_σ`, `dWS_obs/mod`, `dWkWe_obs/mod`,
+  `dDN_obs/mod`. This is the file to inspect when investigating an
+  outlier flagged by a plot.
+- **`summary_<run>.csv`** — one row with the network-level scalars:
+  the four MQI_*_p90 with pass flags, the three TI_*_p90, the four
+  SI_*, the two gradient MPIs (UT-UB, UB-RB), and the n_stations
+  count.
+- **`coherence_<run>.csv`** — the 3×3 coherence grid: rows
+  `seasonal/week/day`, columns `industry/traffic/background`. Cells
+  are the 90th-percentile MPI for each (contrast × class) combination.
+
+## 2.11 Convention reference table
+
+| Convention | Choice | Why |
+|---|---|---|
+| Master denominator | `√(1+β²) · RMSU_O` | Guidance Document §3.3 (every indicator) |
+| β used for temporal indicators | `β_short` | MQI_short, TI_B, TI_R, TI_σ |
+| β used for spatial/long-term indicators | `β_long` | MQI_long, SI_*, UT-UB, UB-RB, coherence MPIs |
+| Pythagoras for CRMSE | direct form `√(mean(((M−M̄)−(O−Ō))²))` | Matches mqor exactly (not derived from RMSE−BIAS) |
+| Temporal σ ddof | 0 (`/N`) | mqor `term="short"`; Guidance Eq. 2 |
+| Spatial σ ddof | 1 (`/(N−1)`) | mqor `term="long"`; sample estimator for cross-station spread |
+| 90th-percentile rule | linear interpolation, Eq. 5 | mqor `mqo_percentile`; not numpy default |
+| MQO pass criterion | `MQI ≤ 1` at ≥ 90% of stations | Equivalent to `MQI_90 ≤ 1` (Eq. 4) |
+| TI_B / SI_B / SI_σ sign | signed at per-station level | mqor convention; `abs()` only at p90 |
+| Coherence grid aggregation | per-station-then-p90 | Matches DTL aggregation logic |
+| Day-Night window | 10:00–18:00 vs 22:00–06:00 local | DTL default; transition hours deliberately excluded |
+| Local time | UTC + `GMTLag` per station | From `startup.ini` |
