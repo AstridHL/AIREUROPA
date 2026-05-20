@@ -157,18 +157,39 @@ def test_pipeline_runs_end_to_end(synthetic_run_dir):
     assert grid["industry"].isna().all()
 
     # Files written.
-    expected_files = [
+    # CSVs and run.log live at the top of out_dir; figures are routed under
+    # mplotl/ (matplotlib backend) and pltly/ (plotly backend), mirroring the
+    # FORECAST tool convention.
+    top_level_files = [
         "per_station_synth_no2_2021.csv",
         "summary_synth_no2_2021.csv",
         "coherence_synth_no2_2021.csv",
-        "radar.png", "target.png", "ts_report.png",
-        "scatter.png", "taylor.png", "scatter_dyneval.png", "bars.png",
-        "timeseries_S001.png",
         "run.log",
     ]
-    for f in expected_files:
+    figure_names = [
+        "radar", "target", "ts_report",
+        "scatter", "taylor", "scatter_dyneval", "bars",
+        "timeseries_S001",
+    ]
+    for f in top_level_files:
         assert (out_dir / f).exists(), f"missing output: {f}"
         assert (out_dir / f).stat().st_size > 0, f"empty output: {f}"
+    # matplotlib PNGs
+    for name in figure_names:
+        p = out_dir / "mplotl" / f"{name}.png"
+        assert p.exists(), f"missing output: mplotl/{name}.png"
+        assert p.stat().st_size > 0, f"empty output: mplotl/{name}.png"
+    # plotly HTML — present iff plotly is installed (it's an optional dep)
+    try:
+        import plotly  # noqa: F401
+        plotly_available = True
+    except ImportError:
+        plotly_available = False
+    if plotly_available:
+        for name in figure_names:
+            p = out_dir / "pltly" / f"{name}.html"
+            assert p.exists(), f"missing output: pltly/{name}.html"
+            assert p.stat().st_size > 0, f"empty output: pltly/{name}.html"
 
 
 def test_pipeline_fails_with_huge_bias(tmp_path: Path):

@@ -18,12 +18,18 @@ Guidance Document and renders eight diagnostic diagrams.
 ## Install
 
 ```bash
-pip install numpy pandas scipy matplotlib netCDF4 xarray PyYAML pydantic
+pip install numpy pandas scipy matplotlib netCDF4 xarray PyYAML pydantic plotly
+# optional: enables static PNG/PDF export of plotly figures (Chrome required)
+pip install kaleido
 # then drop the fmm_assess folder somewhere on PYTHONPATH, or:
 pip install -e .
 ```
 
-Python ≥ 3.10. Tested with `numpy 2.x`, `pandas 2.x`, `pydantic 2.x`.
+Python ≥ 3.10. Tested with `numpy 2.x`, `pandas 2.x`, `pydantic 2.x`,
+`plotly 6.x`. `plotly` is required (every run produces interactive HTML
+in `pltly/` alongside the static PNGs in `mplotl/`). `kaleido` is
+optional — it only enables static-image export of plotly figures
+(`.png`, `.pdf`, `.svg`); the HTML output is independent of it.
 
 ## Run from Spyder
 
@@ -136,10 +142,34 @@ out/
 │                                  # σ_M, R, D_short, D_long, MQI_*, TI_*, Δs
 ├── summary_my_run.csv             # one-row aggregate: p90s, SI_*, MPIs, pass flags
 ├── coherence_my_run.csv           # 3×3 grid (seasonal/week/day × industry/traffic/background)
-├── radar.png    target.png   ts_report.png   scatter.png
-├── taylor.png   scatter_dyneval.png   bars.png   timeseries_*.png
-└── run.log
+├── run.log
+├── mplotl/                        # matplotlib figures (static PNG)
+│   ├── radar.png   target.png   ts_report.png   scatter.png
+│   ├── taylor.png  scatter_dyneval.png  bars.png
+│   └── timeseries_*.png
+└── pltly/                         # plotly figures (interactive HTML)
+    ├── radar.html  target.html  ts_report.html  scatter.html
+    ├── taylor.html scatter_dyneval.html bars.html
+    └── timeseries_*.html
 ```
+
+Figures are routed into backend-specific subdirectories, mirroring the
+convention used in the FORECAST tool conversion:
+
+- **`mplotl/`** — matplotlib figures. Static PNGs by default; other
+  formats configurable via `outputs.formats` in `run.yaml`.
+- **`pltly/`** — plotly figures. Self-contained interactive HTML
+  (open in any browser; hover for indicator values, zoom, pan). If
+  `kaleido` is installed *and* Chrome is available, the pipeline
+  additionally writes the formats requested in `outputs.formats` as
+  static images. If either is missing, the HTML is still produced —
+  static export is silently skipped.
+
+CSVs and `run.log` stay at the top of `outputs.dir` so post-processing
+scripts can keep their existing paths. Every figure is produced in
+both backends with identical numerical content — `mplotl/radar.png` and
+`pltly/radar.html` show the same indicators, the same dot positions,
+the same pass/fail colouring; the difference is interactivity, not data.
 
 ## Tests
 
@@ -184,7 +214,9 @@ fmm_assess/
 ├── io_obs.py                    # observations: NetCDF or per-station CSV
 ├── io_model.py                  # model: NetCDF or per-station CSV
 ├── pipeline.py                  # end-to-end orchestration
-├── plots/                       # 8 figure modules
+├── plots/                       # figure modules
+│   ├── *.py                     #   matplotlib backend → mplotl/ output
+│   └── plotly/                  #   plotly backend     → pltly/  output
 └── data/
     ├── uncertainty_aaqd.csv     # AAQD Annex V Tables 1 & 2 in mqor schema
     │                            # (term;pollutant;time;type;rv_unit;rv;u_rv;u_phi;b)
@@ -522,9 +554,13 @@ nocturnal-boundary-layer scheme.
 
 ## 2.9 Plots — what each one shows and how to read it
 
-fmm_assess produces eight diagrams per run. Several have side-panels
-matching a consistent visual style; this section explains what to look
-for in each one.
+fmm_assess produces eight diagrams per run, each rendered in two
+backends: **matplotlib** (static PNG under `mplotl/`) and **plotly**
+(interactive HTML under `pltly/`). The numerical content is identical
+between the two; the plotly version adds hover tooltips with per-station
+indicator values, zoom/pan, and an interactive legend. The
+subsections below show the matplotlib filenames for readability —
+the plotly equivalent is the same name with `.html` extension.
 
 ### 2.9.1 `target.png` — short-term Target plot (§3.6.2)
 

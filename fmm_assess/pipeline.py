@@ -31,6 +31,22 @@ from fmm_assess.plots.scatter_dyneval import plot_scatter_dyneval
 from fmm_assess.plots.bars import plot_bars
 from fmm_assess.plots.timeseries import plot_timeseries
 
+# Interactive plotly versions (one per matplotlib figure). The plotly
+# imports are wrapped in a try/except so the pipeline still works if
+# plotly isn't installed — it just skips the pltly/ output.
+try:
+    from fmm_assess.plots.plotly.radar import plot_radar as plot_radar_plotly
+    from fmm_assess.plots.plotly.target import plot_target as plot_target_plotly
+    from fmm_assess.plots.plotly.ts_report import plot_ts_report as plot_ts_report_plotly
+    from fmm_assess.plots.plotly.scatter import plot_scatter as plot_scatter_plotly
+    from fmm_assess.plots.plotly.taylor import plot_taylor as plot_taylor_plotly
+    from fmm_assess.plots.plotly.scatter_dyneval import plot_scatter_dyneval as plot_scatter_dyneval_plotly
+    from fmm_assess.plots.plotly.bars import plot_bars as plot_bars_plotly
+    from fmm_assess.plots.plotly.timeseries import plot_timeseries as plot_timeseries_plotly
+    _PLOTLY_AVAILABLE = True
+except ImportError:
+    _PLOTLY_AVAILABLE = False
+
 
 logger = logging.getLogger(__name__)
 
@@ -44,10 +60,57 @@ class Results:
     params_long: uncertainty.UncertaintyParams
 
 
+# Sub-directory names for figure backends inside the run's outputs.dir.
+# Mirrors the FORECAST tool conversion convention. CSVs and run.log
+# stay at the top level of outputs.dir; only figures are routed below.
+_MPLOTL_SUBDIR = "mplotl"   # matplotlib figures
+_PLTLY_SUBDIR  = "pltly"    # plotly figures
+
+
 def _save_fig(fig, out_dir: Path, base: str, formats, dpi: int):
-    out_dir.mkdir(parents=True, exist_ok=True)
+    """Save a matplotlib figure under ``<out_dir>/mplotl/<base>.<fmt>``.
+
+    Creates the subdirectory on demand. Pass the run's top-level
+    outputs directory (``cfg.outputs.dir``) as ``out_dir`` — the
+    ``mplotl/`` segment is appended internally so every call site
+    can stay backend-agnostic.
+    """
+    mplotl_dir = out_dir / _MPLOTL_SUBDIR
+    mplotl_dir.mkdir(parents=True, exist_ok=True)
     for fmt in formats:
-        fig.savefig(out_dir / f"{base}.{fmt}", dpi=dpi, bbox_inches="tight")
+        fig.savefig(mplotl_dir / f"{base}.{fmt}", dpi=dpi, bbox_inches="tight")
+
+
+def _save_fig_plotly(fig, out_dir: Path, base: str, formats, dpi: int):
+    """Save a plotly figure under ``<out_dir>/pltly/<base>.html`` (always)
+    and ``<out_dir>/pltly/<base>.<fmt>`` for each requested static format
+    (if the optional ``kaleido`` dependency is installed).
+
+    HTML is the primary plotly output — self-contained, interactive,
+    opens in any browser. PNG/PDF/SVG export needs ``kaleido``; if it's
+    not installed we silently skip static export so the pipeline still
+    produces the HTML.
+    """
+    pltly_dir = out_dir / _PLTLY_SUBDIR
+    pltly_dir.mkdir(parents=True, exist_ok=True)
+    # Always write a self-contained HTML.
+    try:
+        fig.write_html(str(pltly_dir / f"{base}.html"),
+                       include_plotlyjs="cdn",
+                       full_html=True)
+    except Exception as e:
+        logger.warning("Failed to write plotly HTML %s: %s", base, e)
+        return
+    # Optional static export via kaleido.
+    for fmt in formats:
+        try:
+            fig.write_image(str(pltly_dir / f"{base}.{fmt}"),
+                            width=fig.layout.width, height=fig.layout.height,
+                            scale=max(1, int(dpi / 96)))
+        except Exception as e:
+            # kaleido not installed (or fmt unsupported) — HTML is fine on its own.
+            logger.debug("Skipping plotly static %s export: %s", fmt, e)
+            break  # don't keep trying other formats if kaleido is missing
 
 
 def _write_per_station_csv(per_station, path: Path):
@@ -240,28 +303,54 @@ def run_assessment(config_path: str | Path) -> Results:
     fig = plot_radar(per_station, agg, cfg.pollutant, cfg.year,
                      cfg.uncertainty_def, params_short, params_long)
     _save_fig(fig, out_dir, "radar", formats, dpi)
+    if _PLOTLY_AVAILABLE:
+        fig_plotly = plot_radar_plotly(per_station, agg, cfg.pollutant, cfg.year,
+                                       cfg.uncertainty_def, params_short, params_long)
+        _save_fig_plotly(fig_plotly, out_dir, "radar", formats, dpi)
 
     fig = plot_target(per_station, agg, cfg.pollutant, cfg.year,
                       cfg.uncertainty_def, params_short)
     _save_fig(fig, out_dir, "target", formats, dpi)
+    if _PLOTLY_AVAILABLE:
+        fig_plotly = plot_target_plotly(per_station, agg, cfg.pollutant, cfg.year,
+                                        cfg.uncertainty_def, params_short)
+        _save_fig_plotly(fig_plotly, out_dir, "target", formats, dpi)
 
     fig = plot_ts_report(per_station, agg, cfg.pollutant, cfg.year,
                          cfg.uncertainty_def)
     _save_fig(fig, out_dir, "ts_report", formats, dpi)
+    if _PLOTLY_AVAILABLE:
+        fig_plotly = plot_ts_report_plotly(per_station, agg, cfg.pollutant,
+                                           cfg.year, cfg.uncertainty_def)
+        _save_fig_plotly(fig_plotly, out_dir, "ts_report", formats, dpi)
 
     fig = plot_scatter(per_station, agg, params_long, cfg.pollutant,
                        cfg.year, cfg.uncertainty_def)
     _save_fig(fig, out_dir, "scatter", formats, dpi)
+    if _PLOTLY_AVAILABLE:
+        fig_plotly = plot_scatter_plotly(per_station, agg, params_long, cfg.pollutant,
+                                         cfg.year, cfg.uncertainty_def)
+        _save_fig_plotly(fig_plotly, out_dir, "scatter", formats, dpi)
 
     fig = plot_taylor(per_station, agg, cfg.pollutant, cfg.year)
     _save_fig(fig, out_dir, "taylor", formats, dpi)
+    if _PLOTLY_AVAILABLE:
+        fig_plotly = plot_taylor_plotly(per_station, agg, cfg.pollutant, cfg.year)
+        _save_fig_plotly(fig_plotly, out_dir, "taylor", formats, dpi)
 
     fig = plot_scatter_dyneval(per_station, cfg.pollutant, cfg.year,
                                is_short_hourly)
     _save_fig(fig, out_dir, "scatter_dyneval", formats, dpi)
+    if _PLOTLY_AVAILABLE:
+        fig_plotly = plot_scatter_dyneval_plotly(per_station, cfg.pollutant,
+                                                 cfg.year, is_short_hourly)
+        _save_fig_plotly(fig_plotly, out_dir, "scatter_dyneval", formats, dpi)
 
     fig = plot_bars(per_station, cfg.pollutant, cfg.year)
     _save_fig(fig, out_dir, "bars", formats, dpi)
+    if _PLOTLY_AVAILABLE:
+        fig_plotly = plot_bars_plotly(per_station, cfg.pollutant, cfg.year)
+        _save_fig_plotly(fig_plotly, out_dir, "bars", formats, dpi)
 
     # Time series: one per requested station code.
     for code in cfg.timeseries.stations:
@@ -273,6 +362,13 @@ def run_assessment(config_path: str | Path) -> Results:
             cfg.pollutant, cfg.year, cfg.timeseries.show_obs,
         )
         _save_fig(fig, out_dir, f"timeseries_{code}", formats, dpi)
+        if _PLOTLY_AVAILABLE:
+            fig_plotly = plot_timeseries_plotly(
+                code, obs_hourly[code], mod_hourly[code],
+                cfg.pollutant, cfg.year, cfg.timeseries.show_obs,
+            )
+            _save_fig_plotly(fig_plotly, out_dir, f"timeseries_{code}",
+                             formats, dpi)
 
     # Close all figures so Spyder's Plots pane doesn't accumulate.
     import matplotlib.pyplot as plt
