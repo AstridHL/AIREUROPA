@@ -346,7 +346,7 @@ _PL_LAYOUT_DEFAULTS = dict(
 )
 
 
-_LABELS = [
+_PL_LABELS = [
     "MQI<sub>HD</sub>",
     "MQI<sub>YR</sub>",
     "TI<sub>B</sub>",
@@ -423,7 +423,7 @@ def plot_radar_plotly(
     if go is None:
         raise RuntimeError("plotly is not installed")
     radii = _pl_build_radii(agg)
-    labels = list(_LABELS)
+    labels = list(_PL_LABELS)
     n = len(labels)
 
     # Build numeric angles (degrees). We use clockwise convention starting at
