@@ -77,6 +77,14 @@ class PerStationResult:
     dDN_obs: float
     dDN_mod: float
 
+    # Station geographic coordinates (needed for the nearest-reference-station
+    # selection in the gradient MPIs UT-UB / UB-RB; see _gradient_mpi).
+    # Default-NaN so legacy code that constructs PerStationResult positionally
+    # without lat/lon keeps working — but in normal pipeline use these are
+    # always populated from the startup.ini Station record.
+    lat: float = float("nan")
+    lon: float = float("nan")
+
 
 @dataclass(frozen=True)
 class AggregateResult:
@@ -332,6 +340,7 @@ def compute_per_station(
             dWS_obs=dWS_obs, dWS_mod=dWS_mod,
             dWkWe_obs=dWkWe_obs, dWkWe_mod=dWkWe_mod,
             dDN_obs=dDN_obs, dDN_mod=dDN_mod,
+            lat=float(st.lat), lon=float(st.lon),
         ))
 
     return rows
@@ -399,22 +408,24 @@ def _gradient_mpi(
 ) -> tuple[float, list[tuple[str, float]]]:
     """MPI for a spatial gradient between two station classes (§3.7.3 Eqs. 13–14).
 
-    Implementation follows the same per-station-then-p90 pattern used
-    for the temporal-coherence MPIs (§3.7.3 Table 5): for each station
-    ``s`` in the "near-source" class (e.g. UT or UB), compute the
-    normalised increment vs the class-mean of the reference class
-    (e.g. UB or RB) using the station's own ``D_long``:
+    Follows the IDL DeltaToolLight convention (``DTLprog.pro`` lines
+    498–531): for each station ``s`` in the "near-source" class (e.g. UT
+    or UB), pair it with the **geographically nearest** station of the
+    reference class (e.g. UB or RB) using equirectangular great-circle
+    distance, then form the normalised gradient
 
-        INC_obs_s   = O_s − Ō_ref
-        INC_mod_s   = M_s − M̄_ref
+        INC_obs_s   = O_s   − O_s_ref_nearest
+        INC_mod_s   = M_s   − M_s_ref_nearest
         Δ_s         = | INC_mod_s − INC_obs_s |
         MPI_s       = Δ_s / (√(1+β²) · U(Ō_s))      ← s.D_long
 
     Cell scalar = percentile_90 across {MPI_s} over near-source stations.
 
     The denominator is identical to all other §3.7 indicators
-    (MQI, TI, SI, coherence): √(1+β²)·U(Ō_s). This is the FAIRMODE
-    Guidance Document v4.0 master-formula convention.
+    (MQI, TI, SI, coherence): √(1+β²)·U(Ō_s). This is both the FAIRMODE
+    Guidance Document v4.0 master-formula convention AND DTL's
+    ``betaY·critY`` (where ``betaY`` is already √(1+β²) in DTL's
+    ``GoalsCriteria.pro``).
 
     Returns:
         (p90, per_station_pairs) — p90 is the cell scalar, and
@@ -425,29 +436,48 @@ def _gradient_mpi(
     """
     near = [s for s in per_station if class_near_filter(s)]
     ref  = [s for s in per_station if class_ref_filter(s)]
-    if len(near) < 2 or len(ref) < 2:
+    if len(near) < 2 or len(ref) < 1:
         logger.warning("MPI %s: insufficient stations (near=%d, ref=%d); returning NaN",
                        name, len(near), len(ref))
         return float("nan"), []
 
-    O_ref = np.array([s.O_bar for s in ref], dtype=float)
-    M_ref = np.array([s.M_bar for s in ref], dtype=float)
-    O_ref = O_ref[~np.isnan(O_ref)]
-    M_ref = M_ref[~np.isnan(M_ref)]
-    if O_ref.size < 2 or M_ref.size < 2:
-        logger.warning("MPI %s: too few finite reference-class values, NaN", name)
+    # Restrict the reference set to stations with finite annual means AND
+    # finite coordinates (needed for the nearest-neighbour search below).
+    ref_usable = [
+        r for r in ref
+        if np.isfinite(r.O_bar) and np.isfinite(r.M_bar)
+        and np.isfinite(r.lat) and np.isfinite(r.lon)
+    ]
+    if len(ref_usable) < 1:
+        logger.warning("MPI %s: no reference-class station has finite "
+                       "(O_bar, M_bar, lat, lon); returning NaN", name)
         return float("nan"), []
-    O_ref_mean = float(np.mean(O_ref))
-    M_ref_mean = float(np.mean(M_ref))
 
-    # Per-station normalised increment for each near-source station.
+    ref_lat = np.array([r.lat for r in ref_usable], dtype=float)
+    ref_lon = np.array([r.lon for r in ref_usable], dtype=float)
+    ref_O   = np.array([r.O_bar for r in ref_usable], dtype=float)
+    ref_M   = np.array([r.M_bar for r in ref_usable], dtype=float)
+
+    # Per-station normalised gradient vs the geographically nearest
+    # reference-class station (DTL equirectangular distance).
     per_station_pairs: list[tuple[str, float]] = []
     for s in near:
         if not (np.isfinite(s.O_bar) and np.isfinite(s.M_bar)
-                and np.isfinite(s.D_long) and s.D_long > 0):
+                and np.isfinite(s.D_long) and s.D_long > 0
+                and np.isfinite(s.lat) and np.isfinite(s.lon)):
             continue
-        inc_obs = float(s.O_bar) - O_ref_mean
-        inc_mod = float(s.M_bar) - M_ref_mean
+        dlat = s.lat - ref_lat
+        dlon = s.lon - ref_lon
+        lat2 = (s.lat + ref_lat) * 0.5
+        # Equirectangular squared-distance proxy, in degrees² weighted by
+        # cos(mean latitude). Monotonic in true great-circle distance for
+        # short ranges → safe to use directly for nearest-neighbour ranking
+        # (DTLprog.pro line 502: distA2 = dlat² + (dlon·cos(lat2·π/180))²).
+        cos_lat2 = np.cos(np.deg2rad(lat2))
+        d2 = dlat * dlat + (dlon * cos_lat2) ** 2
+        j_near = int(np.argmin(d2))
+        inc_obs = float(s.O_bar) - float(ref_O[j_near])
+        inc_mod = float(s.M_bar) - float(ref_M[j_near])
         mpi_s = abs(inc_mod - inc_obs) / float(s.D_long)
         per_station_pairs.append((s.station, mpi_s))
 
@@ -474,10 +504,12 @@ def _coherence_mpi_for_cell(
         D = √(1 + β²_long) · RMSU_O̅
 
     — i.e. the same master-formula denominator as the MQI and the
-    TI/SI complementary indicators. Note this is the Guidance
-    Document convention; the IDL DTL code uses ``β·U(O̅)`` (without
-    the √(1+β²) factor), which differs by a factor of √(1+β²)/β.
-    The Guidance Document is the authoritative reference.
+    TI/SI complementary indicators. This denominator is also what the
+    IDL DTL code uses: in DTL's ``GoalsCriteria.pro`` the stored
+    ``betaH`` / ``betaY`` are already pre-multiplied to
+    ``√(1 + β²_CEN)``, so DTL's ``betaY · critY`` equals
+    ``√(1 + β²) · RMSU_O̅``. mqor / fmm_assess / DTL all share the
+    same denominator for the coherence MPIs.
 
     For each station ``s`` in the class, we compute the normalised
     per-station gradient

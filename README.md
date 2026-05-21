@@ -306,6 +306,29 @@ alignment brought the HTML output line-by-line with the PNG reference:
   annotation entries so the vertical stacker accounts for both lines
   and the next entry no longer overlaps "across stations:".
 
+**Gradient MPI realignment to DTL (May 2026).** The two spatial-gradient
+indicators `MPI_UT_UB` and `MPI_UB_RB` (§3.7.3 Eqs. 13–14) previously
+paired each near-source station with the **class-mean** of the reference
+class (e.g. UT vs ⟨UB⟩). They now pair each near-source station with
+its **geographically nearest** reference-class station, matching the
+IDL DeltaToolLight convention (`DTLprog.pro` lines 498–531,
+equirectangular distance). To support this, `PerStationResult` now
+carries the station's `lat` and `lon` (populated from the startup
+metadata). The normalising denominator is unchanged: still
+√(1+β²)·U(Ō_s) using each near-source station's own `D_long`. Six
+targeted unit tests in `tests/test_gradient_mpi.py` cover the new
+selection logic, including the cases of multiple candidates at
+different distances, distinct nearest references for different
+near-source stations, and reference stations with missing coordinates.
+
+**Comment correction in `indicators.py`.** The docstring of
+`_coherence_mpi_for_cell` previously claimed that DTL's temporal
+coherence denominator was `β·U(Ō)` (without the √(1+β²) factor).
+That was wrong: DTL stores `betaH` / `betaY` already pre-multiplied to
+`√(1+β²_CEN)` in `GoalsCriteria.pro`, so `betaY·critY` in DTL equals
+`√(1+β²)·RMSU_O̅` — the same master denominator used by mqor and
+fmm_assess. The corrected docstring states this explicitly.
+
 ---
 
 # Part 2 — Indicators and plots reference
@@ -570,17 +593,27 @@ These check whether the model reproduces *expected* gradients between
 station types — e.g. urban-traffic vs urban-background (UT-UB) and
 urban-background vs rural-background (UB-RB).
 
-Per-station-then-p90 implementation: for each station *s* in the
-"near-source" class (UT for UT-UB, UB for UB-RB), compute the
-normalised increment vs the **mean** of the reference class:
+Per-station-then-p90 implementation (DTL convention,
+`DTLprog.pro` lines 498–531): for each station *s* in the
+"near-source" class (UT for UT-UB, UB for UB-RB), find the
+**geographically nearest** station *r* of the reference class using
+the equirectangular distance
 
 $$
-\mathrm{MPI}^{\text{grad}}_s \;=\; \frac{|(\bar{M}_s - \bar{M}_{\text{ref}}) - (\bar{O}_s - \bar{O}_{\text{ref}})|}{\sqrt{1 + \beta_{\text{long}}^2}\;U_O(\bar{O}_s)}
+d_{s,r}^2 \;=\; (\phi_s - \phi_r)^2 \;+\; \bigl[(\lambda_s - \lambda_r)\cos\bar\phi_{s,r}\bigr]^2
 $$
 
-The cell scalar is the **90th percentile** across the near-source
-stations. Each near-source station produces its own MPI; `ts_report.png`
-shows the per-station distribution behind every cell scalar.
+(with $\phi$ = latitude, $\lambda$ = longitude, $\bar\phi_{s,r}$ the
+midpoint latitude), then form the normalised gradient
+
+$$
+\mathrm{MPI}^{\text{grad}}_s \;=\; \frac{\bigl|(\bar{M}_s - \bar{M}_{r^*(s)}) - (\bar{O}_s - \bar{O}_{r^*(s)})\bigr|}{\sqrt{1 + \beta_{\text{long}}^2}\;U_O(\bar{O}_s)}
+$$
+
+where $r^*(s) = \arg\min_r d_{s,r}$. The cell scalar is the
+**90th percentile** across the near-source stations. Each near-source
+station produces its own MPI; `ts_report.png` shows the per-station
+distribution behind every cell scalar.
 
 **Reading guide.** A high UT-UB MPI means the modelled traffic-vs-
 background contrast does not match observations — usually a sign of
