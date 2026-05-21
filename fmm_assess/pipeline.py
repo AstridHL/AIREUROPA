@@ -22,27 +22,29 @@ from fmm_assess.indicators import (
     aggregate as aggregate_indicators,
     compute_per_station,
 )
-from fmm_assess.plots.radar import plot_radar
-from fmm_assess.plots.target import plot_target
-from fmm_assess.plots.ts_report import plot_ts_report
-from fmm_assess.plots.scatter import plot_scatter
-from fmm_assess.plots.taylor import plot_taylor
+from fmm_assess.plots.radar           import plot_radar
+from fmm_assess.plots.target          import plot_target
+from fmm_assess.plots.ts_report       import plot_ts_report
+from fmm_assess.plots.scatter         import plot_scatter
+from fmm_assess.plots.taylor          import plot_taylor
 from fmm_assess.plots.scatter_dyneval import plot_scatter_dyneval
-from fmm_assess.plots.bars import plot_bars
-from fmm_assess.plots.timeseries import plot_timeseries
+from fmm_assess.plots.bars            import plot_bars
+from fmm_assess.plots.timeseries      import plot_timeseries
 
-# Interactive plotly versions (one per matplotlib figure). The plotly
-# imports are wrapped in a try/except so the pipeline still works if
-# plotly isn't installed — it just skips the pltly/ output.
+# Plotly counterparts live in the SAME module as the matplotlib functions
+# above (one file per figure, two functions: `plot_<name>` and
+# `plot_<name>_plotly`). The plotly imports are wrapped in a try/except so
+# the pipeline still works if plotly isn't installed — it just skips the
+# pltly/ output.
 try:
-    from fmm_assess.plots.plotly.radar import plot_radar as plot_radar_plotly
-    from fmm_assess.plots.plotly.target import plot_target as plot_target_plotly
-    from fmm_assess.plots.plotly.ts_report import plot_ts_report as plot_ts_report_plotly
-    from fmm_assess.plots.plotly.scatter import plot_scatter as plot_scatter_plotly
-    from fmm_assess.plots.plotly.taylor import plot_taylor as plot_taylor_plotly
-    from fmm_assess.plots.plotly.scatter_dyneval import plot_scatter_dyneval as plot_scatter_dyneval_plotly
-    from fmm_assess.plots.plotly.bars import plot_bars as plot_bars_plotly
-    from fmm_assess.plots.plotly.timeseries import plot_timeseries as plot_timeseries_plotly
+    from fmm_assess.plots.radar           import plot_radar_plotly
+    from fmm_assess.plots.target          import plot_target_plotly
+    from fmm_assess.plots.ts_report       import plot_ts_report_plotly
+    from fmm_assess.plots.scatter         import plot_scatter_plotly
+    from fmm_assess.plots.taylor          import plot_taylor_plotly
+    from fmm_assess.plots.scatter_dyneval import plot_scatter_dyneval_plotly
+    from fmm_assess.plots.bars            import plot_bars_plotly
+    from fmm_assess.plots.timeseries      import plot_timeseries_plotly
     _PLOTLY_AVAILABLE = True
 except ImportError:
     _PLOTLY_AVAILABLE = False
