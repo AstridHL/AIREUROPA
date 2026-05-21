@@ -167,9 +167,13 @@ convention used in the FORECAST tool conversion:
 
 CSVs and `run.log` stay at the top of `outputs.dir` so post-processing
 scripts can keep their existing paths. Every figure is produced in
-both backends with identical numerical content — `mplotl/radar.png` and
-`pltly/radar.html` show the same indicators, the same dot positions,
+both backends with **bit-identical numerical content** — `mplotl/radar.png`
+and `pltly/radar.html` show the same indicators, the same dot positions,
 the same pass/fail colouring; the difference is interactivity, not data.
+This is enforced at the source-code level: the two backend functions
+(`plot_<name>` and `plot_<name>_plotly`) live in the same module
+(`fmm_assess/plots/<name>.py`) and share the same numerical helpers
+(e.g. `_signed_x` for `TI_CRMSE` sign assignment in `target`).
 
 ## Tests
 
@@ -214,9 +218,10 @@ fmm_assess/
 ├── io_obs.py                    # observations: NetCDF or per-station CSV
 ├── io_model.py                  # model: NetCDF or per-station CSV
 ├── pipeline.py                  # end-to-end orchestration
-├── plots/                       # figure modules
-│   ├── *.py                     #   matplotlib backend → mplotl/ output
-│   └── plotly/                  #   plotly backend     → pltly/  output
+├── plots/                       # figure modules — one .py per figure type;
+│   └── *.py                     #   each file exposes BOTH backends:
+│                                #     plot_<name>        → matplotlib (→ mplotl/)
+│                                #     plot_<name>_plotly → plotly     (→ pltly/)
 └── data/
     ├── uncertainty_aaqd.csv     # AAQD Annex V Tables 1 & 2 in mqor schema
     │                            # (term;pollutant;time;type;rv_unit;rv;u_rv;u_phi;b)
@@ -239,6 +244,67 @@ See `TECH_SPEC_fmm_assess.md` for the full specification.
   fire whenever the effective short-term resolution is `hourly` (NO2 and
   SO2 by default, plus any future hourly pollutant) and are NaN
   otherwise.
+
+## Recent changes
+
+**Backend unification (May 2026).** Each figure type now lives in a
+single module under `fmm_assess/plots/`, exposing **both** backends as
+two sibling functions in the same `.py` file:
+
+| File | matplotlib | plotly |
+|---|---|---|
+| `plots/bars.py`            | `plot_bars`            | `plot_bars_plotly`            |
+| `plots/radar.py`           | `plot_radar`           | `plot_radar_plotly`           |
+| `plots/scatter.py`         | `plot_scatter`         | `plot_scatter_plotly`         |
+| `plots/scatter_dyneval.py` | `plot_scatter_dyneval` | `plot_scatter_dyneval_plotly` |
+| `plots/target.py`          | `plot_target`          | `plot_target_plotly`          |
+| `plots/taylor.py`          | `plot_taylor`          | `plot_taylor_plotly`          |
+| `plots/timeseries.py`      | `plot_timeseries`      | `plot_timeseries_plotly`      |
+| `plots/ts_report.py`       | `plot_ts_report`       | `plot_ts_report_plotly`       |
+
+The former `fmm_assess.plots.plotly` subpackage (with its shared
+`_style.py`) has been removed; style constants and helper functions are
+now inlined at module scope, prefixed `_pl_` on the plotly side to avoid
+collisions with the matplotlib helpers. The pipeline imports both
+backends from the unified modules:
+
+```python
+from fmm_assess.plots.target import plot_target, plot_target_plotly
+```
+
+plotly is imported lazily at module level (try/except), so the
+matplotlib path remains usable when plotly is missing — the
+`plot_<name>_plotly` functions raise a clear `RuntimeError` if invoked
+without plotly installed.
+
+**Plotly figure parity with matplotlib reference.** A round of visual
+alignment brought the HTML output line-by-line with the PNG reference:
+
+- *target.html* — no top title; integer-step ticks (-2,-1,0,1,2); black
+  rectangular plot frame; quadrant labels (`TI_B ≥ 0`, `TI_B ≤ 0`,
+  `TI_R ≥ TI_SD`, `TI_SD ≥ TI_R`) repositioned on the axes near the
+  outer frame, with the side labels nudged slightly into the upper
+  half-plane to match the PNG.
+- *target.html* (bug fix) — `plot_target_plotly` now calls the same
+  `_signed_x` helper as `plot_target`, so the sign convention for
+  `TI_CRMSE` (`|σ_M − σ_O|` vs `√(2·σ_O·σ_M·(1−R))`) is identical
+  across the two backends. Previously the plotly side used
+  `σ_O·√(2·(1−R))`, which differed whenever `σ_M ≠ σ_O` and could
+  flip the sign of `TI_CRMSE` for some stations, causing points to
+  appear in the opposite half-plane between PNG and HTML.
+- *taylor.html* — "Cor-Coef" italic label on the upper-right outer
+  arc; integer-step ticks; "1" label at the right end of the x-axis;
+  "stations" legend row with red dot under the Stdev/CC/CRMSE box;
+  faint grey underline between header and value rows of the bottom
+  count table.
+- *ts_report.html* — Tukey boxplots (whiskers min..max, rect q25..q75,
+  median tick) replace bare dot strips when ≥ 15 stations are
+  available, matching matplotlib's `_draw_bar` switch logic.
+  "no data" annotation in empty rows; grey "N/A" on the right when
+  `p90` is non-finite.
+- *scatter_dyneval.html* — split the Pearson-R header into two
+  annotation entries so the vertical stacker accounts for both lines
+  and the next entry no longer overlaps "across stations:".
 
 ---
 
