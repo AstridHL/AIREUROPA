@@ -94,7 +94,8 @@ station-filtering controls: see
 
 ## Inputs and outputs
 
-**Inputs** — observations and model can each be either:
+**Inputs** — both **observations and model** can be loaded as either
+**CSV** or **CDF** (NetCDF). Specifically, each input can be either:
 
 - a **directory of per-station CSVs** (`<StationCode>.csv`,
   columns `year;month;day;hour;<pollutant>;…`, `-999` for missing), or
@@ -102,7 +103,8 @@ station-filtering controls: see
   station).
 
 Auto-detected from the path. Any combination is valid (CSV obs + NetCDF
-model, both NetCDF, etc.); results are bit-identical across formats.
+model, NetCDF obs + CSV model, both CSV, both NetCDF); results are
+bit-identical across formats.
 
 **Outputs** under `out/`:
 
@@ -180,7 +182,7 @@ FAIRMODE Guidance Document and this tool:
   title  = {fmm_assess: FAIRMODE Modelling-Assessment Evaluation Tool},
   author = {Pisoni, E. and contributors},
   year   = {2026},
-  url    = {https://code.europa.eu/...}    % update with your repo URL
+  url    = {https://code.europa.eu/jrcairqualitymodelling/deltatool-assessment}
 }
 ```
 
@@ -190,8 +192,11 @@ FAIRMODE Guidance Document and this tool:
 
 Licensed under the **EUPL-1.2** — see [`LICENSE`](LICENSE).
 
+- Source repository:
+  [code.europa.eu/jrcairqualitymodelling/deltatool-assessment](https://code.europa.eu/jrcairqualitymodelling/deltatool-assessment)
 - Issues and feature requests: open a ticket in the project tracker.
-- Direct contact: Enrico Pisoni, JRC FAIRMODE — `<email>`.
+- Direct contact: JRC FAIRMODE —
+  [JRC-FAIRMODE@ec.europa.eu](mailto:JRC-FAIRMODE@ec.europa.eu).
 - Related tools: the forecast-evaluation workflow is in the separate
   `fmf_eval` package.
 

@@ -23,7 +23,6 @@ the HTML equivalent has the same name with `.html`.
 - [scatter_dyneval.png — Dynamic-Evaluation Scatter](#scatter_dynevalpng--dynamic-evaluation-scatter)
 - [bars.png — Bar plot](#barspng--bar-plot)
 - [timeseries_⟨station⟩.png — Time series](#timeseries_stationpng--time-series)
-- [Plot complementarity](#plot-complementarity)
 - [Mixed-network rendering](#mixed-network-rendering)
 
 ---
@@ -178,19 +177,25 @@ The radar is the **first plot to read after a run completes**.
 
 ### What it shows
 
-Horizontal-bar diagram, one row per indicator (top to bottom):
+Horizontal-bar diagram, one row per indicator. The rows are organised
+into **four labelled visual groups**, separated by dashed lines:
 
-1. **`MQI_short`** — per-station distribution + p90 marker
-2. **`TI_B`, `TI_R`, `TI_σ`** — per-station distributions + p90 markers
-3. **`MQI_long`** — per-station distribution + p90 marker
-4. **`SI_RMSE`, `SI_B`, `SI_R`, `SI_σ`** — single scalars (one dot per row)
-5. **`MPI_UT-UB`, `MPI_UB-RB`** — per-station distribution behind the cell scalar
-6. **Nine coherence-grid rows** — `seas/week/day × industry/traffic/background`,
-   each showing the per-station signed Δ_s values
+1. **Performance in time** — `MQI_short`, `TI_B`, `TI_R`, `TI_σ`
+   (per-station distributions + p90 marker).
+2. **Performance in space** — `MQI_long` (per-station distribution +
+   p90 marker), then the four `SI_*` single scalars
+   (`SI_RMSE`, `SI_B`, `SI_R`, `SI_σ`).
+3. **Additional indicators: spatial gradients** —
+   `MPI_UT-UB`, `MPI_UB-RB` (per-station distribution behind the cell
+   scalar).
+4. **Additional indicators: temporal coherence** — the
+   nine coherence cells `seas/week/day × industry/traffic/background`,
+   each showing the per-station signed Δ_s values.
+
+The grouping is **purely cosmetic**: row order, plotted values,
+aggregations and CSV outputs are unchanged. Within each row:
 
 The **green band** marks `|x| ≤ 1` (MPC-fulfilment).
-
-Within each row:
 
 - **Blue dots** — one per station.
 - **≥ 15 stations** in a row switches to a Tukey box (quartiles +
@@ -358,26 +363,6 @@ plots:
 
 See [`docs/TECH_SPEC_fmm_assess.md`](TECH_SPEC_fmm_assess.md) for the
 full timeseries configuration grammar.
-
----
-
-## Plot complementarity
-
-Different plots show different aspects of the same data. This table
-summarises which plot is the right tool for which question:
-
-| Question | Best plot | Supporting plot |
-|---|---|---|
-| Does the model pass the MQO? | `radar.png` | `target.png`, `scatter.png` |
-| What's the dominant *temporal* error? | `target.png` (quadrants) | `ts_report.png` (TI rows) |
-| Is bias positive or negative? | `target.png` (y-sign), `bars.png` | `ts_report.png` (TI_B row) |
-| Is timing or amplitude the issue? | `taylor.png` (angle vs radius) | `target.png` (x-sign) |
-| What's the *spatial* error? | `scatter.png`, `ts_report.png` SI rows | `radar.png` (SI spokes) |
-| Does the model resolve traffic-vs-background? | `bars.png`, `ts_report.png` UT-UB | `radar.png` (UT-UB spoke) |
-| Does the model resolve the seasonal cycle? | `scatter_dyneval.png` (W-S panel) | `ts_report.png` (seas rows) |
-| Does the model resolve the weekly cycle? | `scatter_dyneval.png` (Wk-We) | `ts_report.png` (week rows) |
-| What's happening at station X? | `timeseries_X.png` | `per_station_<run>.csv` |
-| Which stations are the worst? | `bars.png`, `target.png` (outliers) | `per_station_<run>.csv` (sortable) |
 
 ---
 

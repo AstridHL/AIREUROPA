@@ -8,6 +8,7 @@ point to that document.
 ## Contents
 
 - [At a glance](#at-a-glance)
+  - [Mixed measurement types (fixed + indicative)](#mixed-measurement-types-fixed--indicative)
 - [Foundations](#foundations)
 - [Measurement uncertainty U(O)](#measurement-uncertainty-uo)
 - [Modelling Quality Indicator (MQI)](#modelling-quality-indicator-mqi)
@@ -22,8 +23,27 @@ point to that document.
 ## At a glance
 
 Every indicator in one table. All are dimensionless and pass when
-`≤ 1` (after absolute value where applicable). The 90 subscript denotes
-the 90th-percentile across stations using Eq. 5.
+`≤ 1` (after absolute value where applicable).
+
+> **Aggregation rule.** Every indicator is aggregated to the network
+> level using the **90th-percentile rule** (Eq. 5) across stations
+> — **except the SI family** (`SI_RMSE`, `SI_B`, `SI_R`, `SI_σ`),
+> which are already single scalars computed across the whole station
+> population (no per-station value exists to aggregate).
+
+> **Mixed networks.** When the network contains both fixed and
+> indicative stations, each station's indicator is normalised by **its
+> own** `U(O)` curve, and the network-level value is reported **twice**:
+> once pooled (`summary_<run>.csv`) and once split by measurement type
+> (`summary_by_type_<run>.csv` — the AAQD-aligned form). SI is the one
+> exception: its pooled value is `NaN` in mixed networks and only the
+> per-type values are meaningful. See
+> [Mixed measurement types](#mixed-measurement-types-fixed--indicative)
+> below for the full rule, and each indicator section restates how it
+> behaves in that case.
+
+The 90 subscript in the table denotes the 90th percentile across
+stations using Eq. 5.
 
 | Indicator | Per-station formula | Aggregation | Pass | GD section |
 |---|---|---|---|---|
@@ -33,9 +53,9 @@ the 90th-percentile across stations using Eq. 5.
 | `TI_R` | `√(2·σ_O·σ_M·(1−R)) / D_short` | `p90` | `TI_R,90 ≤ 1` | §3.7.1 |
 | `TI_σ` | `(σ_M − σ_O) / D_short` | `p90(\|.\|)` | `\|TI_σ\|_90 ≤ 1` | §3.7.1 |
 | `SI_RMSE` | `RMSE_sp / D_sp` | none — already scalar | `SI_RMSE ≤ 1` | §3.7.2 |
-| `SI_B` | `BIAS_sp / D_sp` | none | `\|SI_B\| ≤ 1` | §3.7.2 |
-| `SI_R` | `√(2·σ_Ō^sp·σ_M̄^sp·(1−R_sp)) / D_sp` | none | `SI_R ≤ 1` | §3.7.2 |
-| `SI_σ` | `(σ_M̄^sp − σ_Ō^sp) / D_sp` | none | `\|SI_σ\| ≤ 1` | §3.7.2 |
+| `SI_B` | `BIAS_sp / D_sp` | none — already scalar | `\|SI_B\| ≤ 1` | §3.7.2 |
+| `SI_R` | `√(2·σ_Ō^sp·σ_M̄^sp·(1−R_sp)) / D_sp` | none — already scalar | `SI_R ≤ 1` | §3.7.2 |
+| `SI_σ` | `(σ_M̄^sp − σ_Ō^sp) / D_sp` | none — already scalar | `\|SI_σ\| ≤ 1` | §3.7.2 |
 | `MPI_UT-UB` | signed gradient (see spatial-gradients) | `p90(\|.\|)` across UT | `MPI_UT-UB ≤ 1` | §3.7.2 |
 | `MPI_UB-RB` | signed gradient (see spatial-gradients) | `p90(\|.\|)` across UB | `MPI_UB-RB ≤ 1` | §3.7.2 |
 | `MPI_coh[contrast,class]` | signed Δ (see coherence) | `p90(\|.\|)` per cell | `cell ≤ 1` | §3.7.3 |
@@ -50,6 +70,38 @@ Denominator key:
   D_long, computed across stations' annual means.
 - `RMSU_X = √(mean(U(X_i)²))` — RMS of the uncertainty curve evaluated
   at each value `X_i`.
+
+### Mixed measurement types (fixed + indicative)
+
+Per AAQD Annex VI a network may contain **both fixed and indicative**
+monitoring stations; their uncertainty curves differ (different `α`,
+`U_{O,r}(RV)`, `β` for indicative vs fixed) and so the indicators are
+not directly comparable across types. `fmm_assess` handles this as
+follows:
+
+- **Per-station computation** — each station's MQI and TI are
+  normalised by **its own** `U(O)` (selected by
+  `Station.measurement_type` from the fixed or indicative row of the
+  uncertainty-parameter CSV). No mixing happens at the station level:
+  a fixed station is always assessed against the fixed curve, an
+  indicative station against the indicative curve.
+- **Network aggregation** is reported **twice** in every run:
+  - A **pooled** summary (`summary_<run>.csv`) where all stations
+    contribute to the same p90 regardless of type — useful for an
+    overall MQO statement when both sub-networks are equally weighted.
+  - A **per-type** summary (`summary_by_type_<run>.csv`) with one row
+    per measurement type — this is the AAQD-aligned view for formal
+    compliance, since fixed and indicative stations have separate
+    `β` and MPC thresholds.
+- **SI is the one exception**: a pooled SI is not defined for a
+  mixed network (the spatial RMSE/correlation would mix two different
+  uncertainty regimes in its denominator). In a mixed run the pooled
+  SI fields are written as `NaN` and only the per-type SI values in
+  `summary_by_type_<run>.csv` are meaningful. This matches MQOR's
+  `calc_longterm_type_stats` policy.
+
+Each indicator section below restates how it behaves in a mixed
+network.
 
 ---
 
@@ -257,6 +309,17 @@ The 90th-percentile rule allows for a small fraction of poorly-modelled
 stations (network design constraints, atypical sites) without
 invalidating the whole assessment.
 
+### Mixed networks
+
+Per-station MQI uses each station's own `U(O)` curve (the `fixed` or
+`indicative` row of the parameter CSV, selected by
+`Station.measurement_type`). At the network level the run produces
+**both** a pooled p90 (all stations, in `summary_<run>.csv`) and a
+per-type p90 (one value per measurement type, in
+`summary_by_type_<run>.csv`). MQO compliance should be read off the
+per-type file when fixed and indicative stations have separate `β`
+thresholds in the AAQD.
+
 ---
 
 ## Complementary temporal MPIs (TI)
@@ -301,6 +364,15 @@ When `MQI > 1`, the TI_* triplet tells you **why**:
   meteorology issue, a clock-offset bug, or a wrong diurnal-cycle
   parameterisation.
 
+### Mixed networks
+
+Same as MQI: each station's TI uses its own `U(O)` in `D_short`, and
+the network-level p90s are reported both pooled
+(`summary_<run>.csv`) and split by measurement type
+(`summary_by_type_<run>.csv`). The MPC thresholds (`|TI|_90 ≤ 1`)
+should be evaluated separately for the fixed and indicative
+sub-networks when the AAQD prescribes different `β_short` for them.
+
 ---
 
 ## Complementary spatial MPIs (SI)
@@ -337,6 +409,24 @@ there's only one value to begin with.
   at every station while the observations show clear gradients.
 - **`SI_RMSE`** — the total spatial error budget; combines all three
   above.
+
+### Mixed networks
+
+SI is the only family where the **pooled value is not defined** for a
+mixed network. The reason is the denominator `D_sp =
+√(1+β²_long)·RMSU_Ō`: it would have to RMS-average two different
+uncertainty curves (fixed and indicative) over the station-mean
+population, which has no physical meaning. Accordingly:
+
+- `summary_<run>.csv` reports `NaN` for `SI_*` whenever the network
+  contains more than one measurement type.
+- `summary_by_type_<run>.csv` is the authoritative source: it
+  computes SI separately on the fixed and indicative subsets, each
+  with its own `β_long` and its own `U(O)`. Read SI from this file in
+  mixed runs.
+
+This matches MQOR's `calc_longterm_type_stats` policy: MQOR does not
+expose a pooled SI either.
 
 ---
 
@@ -389,6 +479,17 @@ the rationale.
 - **High UB-RB** — modelled urban-vs-rural contrast is off. Typically
   a regional-background or urban-emissions issue.
 
+### Mixed networks
+
+The split-denominator form means each station term `(M_s−O_s)/D_s`
+already uses **that station's own** `D = √(1+β²_long)·U(Ō_s)`. So a
+gradient computed between, say, a fixed UT station and an indicative
+UB neighbour normalises each side by its own measurement-type
+uncertainty, which is the correct thing to do. The p90 is then taken
+across all near-source stations regardless of type. If the user
+needs gradients reported only within one measurement type, run the
+pipeline once per subset.
+
 ---
 
 ## Temporal-coherence MPIs (3x3 grid)
@@ -425,9 +526,8 @@ $$
 $$
 
 i.e. the 90th percentile of the **absolute values** of the per-station
-Δ_s. This matches `calc_perc` in M. Marioni's IDL Python port
-(`utils.py` line 218: `arr1 = np.abs(finite_arr)` before the
-percentile).
+Δ_s. This matches the IDL `calc_perc` routine (`np.abs(finite_arr)`
+applied before the percentile in the reference Python port).
 
 ### Reading guide
 
@@ -443,6 +543,16 @@ The choice of station class matters: a high seasonal-traffic MPI may
 just reflect that traffic emissions vary less seasonally than
 background concentrations, so the absolute scale of the contrast is
 small and noise-sensitive.
+
+### Mixed networks
+
+Like the spatial gradients, each station's Δ_s is normalised by
+**its own** `D = √(1+β²_long)·U(Ō_s)` in the denominator, so cells
+that include both fixed and indicative stations of the same class
+already have each contribution correctly scaled. The 3×3 grid is
+populated using all stations of the relevant class regardless of
+measurement type. To restrict the grid to a single type, filter the
+network upstream and re-run.
 
 ---
 
@@ -485,20 +595,19 @@ All below the float64 round-off floor (~10⁻¹⁵).
 follow the **IDL DTL convention**, not MQOR's. These indicators do not
 exist in MQOR.
 
-The IDL alignment is verified against M. Marioni's Python port
-(`indicators/DTL/core/dtl.py`), which itself transcribes the IDL
-literally:
+The IDL alignment is verified against a reference Python port of the
+IDL routine (transcribed literally from `DTLprog.pro`):
 
-| Indicator | fmm_assess | DTL IDL / Marioni |
+| Indicator | fmm_assess | IDL DTL |
 |---|---|---|
 | MPI coherence per-station | signed Δ_s, single per-station D | identical |
 | MPI coherence cell | p90 over `\|Δ_s\|` | identical |
 | MPI gradient per-station | signed `g_s`, **split denominators** | identical |
 | MPI gradient cell | p90 over `\|g_s\|` | identical |
-| Nearest-neighbour distance | equirectangular | identical to IDL; Marioni uses haversine but gives same neighbour for typical AQ spacing |
+| Nearest-neighbour distance | equirectangular | identical to IDL (some other ports use haversine but give the same neighbour for typical AQ spacing) |
 
-**Numerical verification** against M. Marioni's Python port (synthetic
-case):
+**Numerical verification** against the reference IDL Python port
+(synthetic case):
 
 - Coherence W-S per-station max |diff|: **5.5 × 10⁻¹⁷**
 - Coherence W-S p90 diff: **0.0**
@@ -510,7 +619,7 @@ case):
 | Indicator | In MQOR? | In DTL? | In fmm_assess? |
 |---|---|---|---|
 | MQI_short, MQI_long | ✓ | ✓ | ✓ (matches MQOR) |
-| TI_B, TI_R, TI_σ | ✓ | ✓ (algebraically different — see slide deck) | ✓ (matches MQOR) |
+| TI_B, TI_R, TI_σ | ✓ | ✓ (algebraically different) | ✓ (matches MQOR) |
 | SI_RMSE, SI_B, SI_R, SI_σ | ✓ | partial (only SI_R, SI_σ, with different form) | ✓ (matches MQOR) |
 | MPI temporal coherence (3x3) | — | ✓ | ✓ (matches DTL) |
 | MPI spatial gradients | — | ✓ | ✓ (matches DTL) |

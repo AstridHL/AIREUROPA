@@ -14,7 +14,6 @@ or another tool. For full derivations see [`INDICATORS.md`](INDICATORS.md).
 - [MPC and MQO criteria](#mpc-and-mqo-criteria)
 - [Time conventions](#time-conventions)
 - [Reference-implementation alignment](#reference-implementation-alignment)
-- [Quick lookup](#quick-lookup)
 
 ---
 
@@ -38,6 +37,37 @@ and the Guidance Document.
 The §3.7.3 coherence MPIs and §3.7.2 gradient MPIs use **each station's
 own** `U_O(Ō_s)` per-station — same `D = √(1+β²_long)·U_O(Ō_s)`,
 evaluated at that station's annual mean.
+
+### Mixed measurement types (fixed vs indicative)
+
+When a network contains **both fixed and indicative** stations, the
+AAQD prescribes different uncertainty parameters (`α`, `U_{O,r}(RV)`,
+and in general `β`) for the two types. `fmm_assess` resolves this at
+two levels:
+
+- **Per-station denominator** — each station's `D` is computed from
+  **its own** `U_O` curve, selected by `Station.measurement_type`
+  (`fixed` ⇒ fixed row of the parameter CSV, `indicative` ⇒
+  indicative row). A fixed station is therefore always normalised by
+  the fixed-station uncertainty, an indicative station by the
+  indicative one. No averaging across types happens at the station
+  level.
+- **Network-level denominator** — `D_short` (in MQI_short, TI rows)
+  and `D_sp` (in SI rows) involve `RMSU` aggregated across the
+  population that feeds the indicator. Two values are reported:
+  - In `summary_<run>.csv` (pooled), `RMSU` is taken over all
+    stations regardless of type — this gives the overall network
+    figure but mixes two uncertainty regimes in one denominator.
+  - In `summary_by_type_<run>.csv` (per-type), `RMSU` and `β` are
+    taken from the relevant sub-population only — this is the
+    AAQD-aligned form and should be used for formal compliance.
+- **SI is the exception**: `D_sp` for a mixed network has no clean
+  pooled interpretation, so pooled `SI_*` are written as `NaN` and
+  only the per-type values are meaningful. Matches MQOR's
+  `calc_longterm_type_stats` policy.
+
+See [`INDICATORS.md` — Mixed measurement types](INDICATORS.md#mixed-measurement-types-fixed--indicative)
+for the per-indicator behaviour.
 
 ---
 
@@ -128,7 +158,7 @@ the station is excluded from the network-level aggregations. See
 **Rule of thumb**: per-station / per-time-step quantities are **signed**;
 the absolute value is taken **only at the percentile aggregation step**.
 This matches MQOR (`mqor::mqo_percentile` takes `abs()` internally,
-line 22) and DTL Marioni (`calc_perc` line 218).
+line 22) and the IDL DTL reference Python port (`calc_perc` line 218).
 
 ### Why store signed values?
 
@@ -278,7 +308,7 @@ Where IDL DTL and MQOR disagree on a formula:
 
 - **Indicator only in DTL** (MPI coherence, MPI gradients) → **DTL
   wins**. The Python port targets numerical equivalence with the IDL
-  DeltaToolLight and its companion Python port by M. Marioni
+  DeltaToolLight and its companion reference Python port
   (`indicators/DTL/core/dtl.py`). Rationale: these indicators are not
   defined in MQOR, so the only normative reference is the IDL.
 
@@ -286,9 +316,9 @@ Where IDL DTL and MQOR disagree on a formula:
 
 - **TI, SI, MQI vs MQOR** (5-station × 200-hour synthetic NO₂ case):
   max |diff| 2.78×10⁻¹⁷ (TI), 3.47×10⁻¹⁸ (SI), 0.0 (MQI).
-- **MPI coherence W-S vs DTL Marioni**: per-station max |diff|
+- **MPI coherence W-S vs IDL DTL reference port**: per-station max |diff|
   5.5×10⁻¹⁷; p90 diff 0.0.
-- **MPI gradient UT-UB vs DTL Marioni**: per-station and p90 max |diff|
+- **MPI gradient UT-UB vs IDL DTL reference port**: per-station and p90 max |diff|
   both 0.0.
 - **CEN parameter table**: byte-identical to MQOR `data-raw/params.csv`
   (40 rows × 10 cols, only line endings differ).
@@ -314,38 +344,9 @@ Where IDL DTL and MQOR disagree on a formula:
   indicators. `fmm_assess` computes them per MQOR.
 
 - **Equirectangular vs haversine distance**: `fmm_assess` uses
-  equirectangular (matches IDL literally). M. Marioni's port uses
-  haversine. For typical AQ-monitoring station spacing (km to tens
+  equirectangular (matches IDL literally). Some other reference ports
+  use haversine. For typical AQ-monitoring station spacing (km to tens
   of km in mid-latitudes), both pick the same nearest neighbour.
-
----
-
-## Quick lookup
-
-A polished version of the convention table from the original README,
-collecting every choice in one place.
-
-| Convention | Choice | Rationale |
-|---|---|---|
-| Master denominator | `√(1+β²) · RMSU_O` | GD §3.3 — every indicator |
-| `β` for temporal indicators | `β_short` | MQI_short, TI_B, TI_R, TI_σ |
-| `β` for spatial / long-term indicators | `β_long` | MQI_long, SI_*, UT-UB, UB-RB, coherence MPIs |
-| Pythagoras for CRMSE | direct form `√(mean(((M−M̄)−(O−Ō))²))` | Matches MQOR exactly (not derived from RMSE−BIAS) |
-| Temporal σ ddof | 0 (`/N`) | MQOR `term="short"`; GD Eq. 2 |
-| Spatial σ ddof | 1 (`/(N−1)`) | MQOR `term="long"`; sample estimator for cross-station spread |
-| Pearson R | `np.corrcoef(M,O)[0,1]` | Matches `mqor::vec_cor` |
-| NaN handling | paired drop (both O and M valid) | Standard complete-case |
-| 75 %-completeness rule | `n_valid_paired / n_expected ≥ 0.75` | GD §3.4.1 |
-| 90th-percentile rule | linear interpolation, Eq. 5 | Matches `mqor::mqo_percentile`; not numpy default |
-| MQO pass criterion | `MQI ≤ 1` at ≥ 90% of stations | Equivalent to `MQI_90 ≤ 1` (GD Eq. 4) |
-| TI_B / SI_B / SI_σ sign | signed at per-station level | MQOR convention; `abs()` only at p90 |
-| MPI coherence Δ_s sign | signed at per-station level | DTL convention; `abs()` only at p90 |
-| MPI gradient denominators | split (per-station, both terms) | DTL convention; *not* MQOR |
-| Coherence/gradient nearest-neighbour | equirectangular distance | Matches IDL DTL literally |
-| Day-Night window | 10:00–18:00 vs 22:00–06:00 local | DTL default; transition hours deliberately excluded |
-| Local time | UTC + `GMTLag` per station | From `startup.ini` |
-| Winter / Summer | DJF / JJA | Standard climatological seasons |
-| Weekend | Saturday + Sunday | Standard |
 
 ---
 
