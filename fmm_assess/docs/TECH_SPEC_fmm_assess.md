@@ -151,11 +151,18 @@ bit-identical to the pre-mixed-network releases.
 
 ### 4.2 Observations
 
-One CSV per station under `obs_dir/<StationName>.csv`. Header:
-`year;month;day;hour;<pollutant>;...;`. Missing value `-999`. Times are
-local; the GMT lag from `startup.ini` is applied at load to convert to
-UTC and re-index onto a continuous hourly UTC timeline for the calendar
-year of the run.
+Two equivalent input formats, auto-detected by extension (same as for
+model results — see §4.3):
+
+- **Directory of per-station CSVs** under `obs_dir/<StationName>.csv`.
+  Header: `year;month;day;hour;<pollutant>;...;`. Missing value `-999`.
+- **NetCDF** (`.cdf` / `.nc` / `.nc4`), DeltaTool layout: one variable
+  per station, dims `(T, V)` with `T = 8760` (or `8784` leap year).
+
+Times in CSV inputs are local; the GMT lag from `startup.ini` is
+applied at load to convert to UTC and re-index onto a continuous hourly
+UTC timeline for the calendar year of the run. NetCDF inputs are
+assumed already on the UTC hourly grid (matching DeltaTool convention).
 
 ### 4.3 Model results
 
@@ -164,6 +171,10 @@ Two equivalent input formats, auto-detected by extension:
 - **NetCDF**, DeltaTool layout: `<YEAR>_<MODEL>_TIME.cdf`, one variable
   per station, dims `(T, V)` with `T = 8760` (or `8784` leap year).
 - **Directory of per-station CSVs** with the same layout as observations.
+
+Any combination of obs and model formats is valid (CSV obs + NetCDF
+model, NetCDF obs + CSV model, both CSV, both NetCDF); results are
+bit-identical across formats.
 
 ### 4.4 `run.yaml` — single user-facing config
 
@@ -237,23 +248,65 @@ U_O,fix(O) = O · U_O,fix(LV) / LV                   if O >  LV
 ```
 
 with `U_O,fix(LV) = U_Ofix_LV_rel · LV`. Parameters live in
-`data/uncertainty_aaqd.csv` (Guidance Document Table 1, plus β values
-for short and long aggregation; β is **not** applied inside `U(O)` —
-it appears only in the indicator denominator, §7.1):
+[`data/uncertainty_aaqd.csv`](../data/uncertainty_aaqd.csv) (Guidance
+Document Table 1, plus β values for short and long aggregation; β is
+**not** applied inside `U(O)` — it appears only in the indicator
+denominator, §7.1).
 
-| pollutant | aggregation     | LV (µg/m³) | U_Ofix_LV_rel | U_φ (µg/m³) | β     |
-|-----------|-----------------|------------|---------------|-------------|-------|
-| NO2       | hourly (short)  | 200        | 0.15          | 3           | 3.2   |
-| NO2       | yearly (long)   | 20         | 0.30          | 0           | 1.4   |
-| O3        | d8h-max (short) | 120        | 0.15          | 10          | 2.2   |
-| PM10      | daily (short)   | 45         | 0.25          | 4           | 2.2   |
-| PM10      | yearly (long)   | 20         | 0.20          | 0           | 1.3   |
-| PM25      | daily (short)   | 25         | 0.25          | 3           | 2.5   |
-| PM25      | yearly (long)   | 10         | 0.30          | 0           | 1.7   |
+**Full combination — every `(term, pollutant, time resolution, type)`
+shipped in the bundled parameter table.** CSV columns: `term`,
+`pollutant`, `time`, `type`, `rv_unit`, `rv` = `LV`, `u_rv` =
+`U_Ofix_LV_rel`, `u_phi` = `U_φ`, `b` = `β`.
+
+| term  | pollutant | time res.            | type       | LV   | unit   | U_Ofix_LV_rel | U_φ   | β     |
+|-------|-----------|----------------------|------------|------|--------|---------------|-------|-------|
+| short | NO2       | hourly               | fixed      | 200  | µg/m³  | 0.15          | 3     | 3.2   |
+| short | NO2       | hourly               | indicative | 200  | µg/m³  | 0.25          | 3     | 1.92  |
+| short | NO2       | daily                | fixed      | 50   | µg/m³  | 0.15          | 3     | 3.2   |
+| short | NO2       | daily                | indicative | 50   | µg/m³  | 0.25          | 3     | 1.92  |
+| long  | NO2       | annual               | fixed      | 20   | µg/m³  | 0.30          | 6.0   | 1.4   |
+| long  | NO2       | annual               | indicative | 20   | µg/m³  | 0.40          | 8.0   | 1.05  |
+| short | O3        | max daily 8hr mean   | fixed      | 120  | µg/m³  | 0.15          | 10    | 2.2   |
+| short | O3        | max daily 8hr mean   | indicative | 120  | µg/m³  | 0.25          | 10    | 1.32  |
+| long  | O3        | seasonal             | fixed      | 60   | µg/m³  | 0.15          | 9.0   | 1.7   |
+| long  | O3        | seasonal             | indicative | 60   | µg/m³  | 0.25          | 15.0  | 1.02  |
+| short | PM10      | daily                | fixed      | 45   | µg/m³  | 0.25          | 4     | 2.2   |
+| short | PM10      | daily                | indicative | 45   | µg/m³  | 0.50          | 4     | 1.1   |
+| long  | PM10      | annual               | fixed      | 20   | µg/m³  | 0.20          | 4.0   | 1.3   |
+| long  | PM10      | annual               | indicative | 20   | µg/m³  | 0.30          | 6.0   | 0.87  |
+| short | PM2.5     | daily                | fixed      | 25   | µg/m³  | 0.25          | 3     | 2.5   |
+| short | PM2.5     | daily                | indicative | 25   | µg/m³  | 0.35          | 3     | 1.79  |
+| long  | PM2.5     | annual               | fixed      | 10   | µg/m³  | 0.30          | 3.0   | 1.7   |
+| long  | PM2.5     | annual               | indicative | 10   | µg/m³  | 0.40          | 4.0   | 1.28  |
+| short | SO2       | hourly               | fixed      | 350  | µg/m³  | 0.15          | 5     | 3.2   |
+| short | SO2       | hourly               | indicative | 350  | µg/m³  | 0.25          | 5     | 1.92  |
+| short | SO2       | daily                | fixed      | 50   | µg/m³  | 0.15          | 5     | 3.2   |
+| short | SO2       | daily                | indicative | 50   | µg/m³  | 0.25          | 5     | 1.92  |
+| long  | SO2       | annual               | fixed      | 20   | µg/m³  | 0.30          | 6.0   | 1.4   |
+| long  | SO2       | annual               | indicative | 20   | µg/m³  | 0.40          | 8.0   | 1.05  |
+| short | CO        | daily                | fixed      | 4    | mg/m³  | 0.15          | 0.5   | 3.2   |
+| short | CO        | daily                | indicative | 4    | mg/m³  | 0.25          | 0.5   | 1.92  |
+| short | CO        | max daily 8hr mean   | fixed      | 10   | mg/m³  | 0.10          | 0.5   | 4.9   |
+| short | CO        | max daily 8hr mean   | indicative | 10   | mg/m³  | 0.20          | 0.5   | 2.45  |
+| long  | benzene   | annual               | fixed      | 3.4  | µg/m³  | 0.25          | 0.85  | 1.7   |
+| long  | benzene   | annual               | indicative | 3.4  | µg/m³  | 0.35          | 1.19  | 1.21  |
+| long  | lead      | annual               | fixed      | 0.5  | µg/m³  | 0.25          | 0.125 | 1.7   |
+| long  | lead      | annual               | indicative | 0.5  | µg/m³  | 0.35          | 0.175 | —     |
+| long  | arsenic   | annual               | fixed      | 6    | ng/m³  | 0.40          | 2.4   | 1.1   |
+| long  | arsenic   | annual               | indicative | 6    | ng/m³  | 0.50          | 3.0   | —     |
+| long  | cadmium   | annual               | fixed      | 5    | ng/m³  | 0.40          | 2.0   | 1.1   |
+| long  | cadmium   | annual               | indicative | 5    | ng/m³  | 0.50          | 2.5   | —     |
+| long  | nickel    | annual               | fixed      | 20   | ng/m³  | 0.40          | 8.0   | 1.1   |
+| long  | nickel    | annual               | indicative | 20   | ng/m³  | 0.50          | 10.0  | —     |
+| long  | B(a)P     | annual               | fixed      | 1    | ng/m³  | 0.50          | 0.5   | 1.1   |
+| long  | B(a)P     | annual               | indicative | 1    | ng/m³  | 0.60          | 0.6   | —     |
 
 For long-term rows the Guidance Document's simplification
 `U_φ = U_O,fix(LV)` is encoded at load time (`U_φ = U_Ofix_LV_rel · LV`).
-The short-term `U_φ` exceptions are stored literally.
+The short-term `U_φ` exceptions are stored literally. A dash (`—`) in
+the β column means the AAQD does not prescribe a β value for that
+(pollutant, type) pair; in that case `fmm_assess` does not compute an
+MQI/MPI for it (`load_uncertainty` raises a clear error).
 
 ### 5.2 `uncertainty_def: cen` — smooth (Guidance Annex 1)
 
@@ -263,27 +316,66 @@ Identical form to `mqor::scalar_uncer()`:
 U_O(O) = U_O,r(RV) · sqrt( (1 − α²) · O² + α² · RV² )
 ```
 
-Parameters live in `data/uncertainty_cen.csv` (a copy of
-`mqor/data-raw/params.csv`, "normative" rows only):
+Parameters live in [`data/uncertainty_cen.csv`](../data/uncertainty_cen.csv)
+(byte-identical copy of `mqor/data-raw/params.csv`). CSV columns:
+`term`, `pollutant`, `time`, `type`, `rv_unit`, `rv` = `RV`, `u_rv` =
+`U_r`, `a` = `α`, `b` = `β`, `status` (`normative` for the four
+Guidance-Document core pollutants × two terms × two types — 16 rows
+total —  `informative` for additional rows kept for compatibility with
+the wider AAQD pollutant set).
 
-| term  | pollutant | time res.    | type       | RV   | U_r  | α    | β     |
-|-------|-----------|--------------|------------|------|------|------|-------|
-| short | NO2       | hourly       | fixed      | 200  | 0.15 | 0.23 | 3.2   |
-| short | NO2       | hourly       | indicative | 200  | 0.25 | 0.23 | 1.92  |
-| short | O3        | max d8h mean | fixed      | 120  | 0.15 | 0.30 | 2.2   |
-| short | O3        | max d8h mean | indicative | 120  | 0.25 | 0.30 | 1.32  |
-| short | PM10      | daily        | fixed      | 45   | 0.25 | 0.35 | 2.2   |
-| short | PM10      | daily        | indicative | 45   | 0.50 | 0.35 | 1.1   |
-| short | PM25      | daily        | fixed      | 25   | 0.25 | 0.60 | 2.5   |
-| short | PM25      | daily        | indicative | 25   | 0.35 | 0.60 | 1.79  |
-| long  | NO2       | annual       | fixed      | 20   | 0.30 | 0.98 | 1.4   |
-| long  | NO2       | annual       | indicative | 20   | 0.40 | 0.98 | 1.05  |
-| long  | O3        | seasonal     | fixed      | 60   | 0.15 | 0.35 | 1.7   |
-| long  | O3        | seasonal     | indicative | 60   | 0.25 | 0.35 | 1.02  |
-| long  | PM10      | annual       | fixed      | 20   | 0.20 | 0.60 | 1.3   |
-| long  | PM10      | annual       | indicative | 20   | 0.30 | 0.60 | 0.87  |
-| long  | PM25      | annual       | fixed      | 10   | 0.30 | 0.80 | 1.7   |
-| long  | PM25      | annual       | indicative | 10   | 0.40 | 0.80 | 1.28  |
+**Full combination — every `(term, pollutant, time resolution, type)`
+shipped in the bundled parameter table.**
+
+| term  | pollutant | time res.            | type       | RV   | unit   | U_r  | α     | β     | status      |
+|-------|-----------|----------------------|------------|------|--------|------|-------|-------|-------------|
+| short | NO2       | hourly               | fixed      | 200  | µg/m³  | 0.15 | 0.23  | 3.2   | normative   |
+| short | NO2       | hourly               | indicative | 200  | µg/m³  | 0.25 | 0.23  | 1.92  | normative   |
+| short | O3        | max daily 8hr mean   | fixed      | 120  | µg/m³  | 0.15 | 0.30  | 2.2   | normative   |
+| short | O3        | max daily 8hr mean   | indicative | 120  | µg/m³  | 0.25 | 0.30  | 1.32  | normative   |
+| short | PM10      | daily                | fixed      | 45   | µg/m³  | 0.25 | 0.35  | 2.2   | normative   |
+| short | PM10      | daily                | indicative | 45   | µg/m³  | 0.50 | 0.35  | 1.1   | normative   |
+| short | PM2.5     | daily                | fixed      | 25   | µg/m³  | 0.25 | 0.60  | 2.5   | normative   |
+| short | PM2.5     | daily                | indicative | 25   | µg/m³  | 0.35 | 0.60  | 1.79  | normative   |
+| long  | NO2       | annual               | fixed      | 20   | µg/m³  | 0.30 | 0.98  | 1.4   | normative   |
+| long  | NO2       | annual               | indicative | 20   | µg/m³  | 0.40 | 0.98  | 1.05  | normative   |
+| long  | O3        | seasonal             | fixed      | 60   | µg/m³  | 0.15 | 0.35  | 1.7   | normative   |
+| long  | O3        | seasonal             | indicative | 60   | µg/m³  | 0.25 | 0.35  | 1.02  | normative   |
+| long  | PM10      | annual               | fixed      | 20   | µg/m³  | 0.20 | 0.60  | 1.3   | normative   |
+| long  | PM10      | annual               | indicative | 20   | µg/m³  | 0.30 | 0.60  | 0.87  | normative   |
+| long  | PM2.5     | annual               | fixed      | 10   | µg/m³  | 0.30 | 0.80  | 1.7   | normative   |
+| long  | PM2.5     | annual               | indicative | 10   | µg/m³  | 0.40 | 0.80  | 1.28  | normative   |
+| short | NO2       | daily                | fixed      | 50   | µg/m³  | 0.15 | 0.80  | 3.2   | informative |
+| short | NO2       | daily                | indicative | 50   | µg/m³  | 0.25 | 0.80  | 1.92  | informative |
+| short | SO2       | daily                | fixed      | 50   | µg/m³  | 0.15 | 0.75  | 3.2   | informative |
+| short | SO2       | daily                | indicative | 50   | µg/m³  | 0.25 | 0.75  | 1.92  | informative |
+| short | SO2       | hourly               | fixed      | 350  | µg/m³  | 0.15 | 0.15  | 3.2   | informative |
+| short | SO2       | hourly               | indicative | 350  | µg/m³  | 0.25 | 0.15  | 1.92  | informative |
+| short | CO        | daily                | fixed      | 4    | mg/m³  | 0.15 | 0.85  | 3.2   | informative |
+| short | CO        | daily                | indicative | 4    | mg/m³  | 0.25 | 0.85  | 1.92  | informative |
+| short | CO        | max daily 8hr mean   | fixed      | 10   | mg/m³  | 0.10 | 0.55  | 4.9   | informative |
+| short | CO        | max daily 8hr mean   | indicative | 10   | mg/m³  | 0.20 | 0.55  | 2.45  | informative |
+| long  | SO2       | annual               | fixed      | 20   | µg/m³  | 0.30 | 0.96  | 1.4   | informative |
+| long  | SO2       | annual               | indicative | 20   | µg/m³  | 0.40 | 0.96  | 1.05  | informative |
+| long  | benzene   | annual               | fixed      | 3.4  | µg/m³  | 0.22 | 0.55  | 1.7   | informative |
+| long  | benzene   | annual               | indicative | 3.4  | µg/m³  | 0.32 | 0.55  | 1.21  | informative |
+| long  | lead      | annual               | fixed      | 0.5  | µg/m³  | 0.25 | 0.20  | 1.7   | informative |
+| long  | lead      | annual               | indicative | 0.5  | µg/m³  | 0.35 | 0.20  | —     | informative |
+| long  | arsenic   | annual               | fixed      | 6    | ng/m³  | 0.40 | 0.05  | 1.1   | informative |
+| long  | arsenic   | annual               | indicative | 6    | ng/m³  | 0.50 | 0.05  | —     | informative |
+| long  | cadmium   | annual               | fixed      | 5    | ng/m³  | 0.40 | 0.05  | 1.1   | informative |
+| long  | cadmium   | annual               | indicative | 5    | ng/m³  | 0.50 | 0.05  | —     | informative |
+| long  | nickel    | annual               | fixed      | 20   | ng/m³  | 0.40 | 0.25  | 1.1   | informative |
+| long  | nickel    | annual               | indicative | 20   | ng/m³  | 0.50 | 0.25  | —     | informative |
+| long  | B(a)P     | annual               | fixed      | 1    | ng/m³  | 0.50 | 0.069 | 1.1   | informative |
+| long  | B(a)P     | annual               | indicative | 1    | ng/m³  | 0.60 | 0.069 | —     | informative |
+
+A dash (`—`) in the β column means CEN/TC 264 does not prescribe a β
+value for the (pollutant, type) pair; `load_uncertainty` raises a clear
+error if such a row is requested. The `normative` rows are the only
+ones used in formal FAIRMODE benchmarking; `informative` rows are
+included for completeness and to support exploratory work on pollutants
+outside the WG3 core set.
 
 ### 5.3 Root-mean-square uncertainty `RMSU_O`
 
@@ -296,40 +388,6 @@ For a time series of length N:
 Both branches are computed in the curve module and exposed through one
 common helper. For long-term, `RMSU_Ō = U_of_O(Ō)` for AAQD, and the
 CEN expression with `σ_O = 0` (single value).
-
-### 5.4 Public API
-
-```python
-@dataclass(frozen=True)
-class UncertaintyParams:
-    pollutant: str
-    aggregation: Literal["short", "long"]
-    definition:  Literal["aaqd", "cen"]
-    measurement_type: Literal["fixed", "indicative"] = "fixed"
-    beta: float
-    # AAQD branch (NaN when definition='cen')
-    U_Ofix_LV_rel: float = nan
-    LV:            float = nan
-    U_phi:         float = nan
-    # CEN branch (NaN when definition='aaqd')
-    Urv:   float = nan
-    RV:    float = nan
-    alpha: float = nan
-
-def U_of_O(O: np.ndarray, params: UncertaintyParams) -> np.ndarray:
-    """Absolute observation uncertainty at concentration O, µg/m³."""
-
-def rmsu(O: np.ndarray, params: UncertaintyParams) -> float:
-    """Root-mean-square U(O) for a time series. Dispatches on curve type."""
-
-def load_uncertainty(
-    pollutant: str,
-    aggregation: Literal["short", "long"],
-    definition:  Literal["aaqd", "cen"],
-    measurement_type: Literal["fixed", "indicative"] = "fixed",
-    override_csv: Path | None = None,
-) -> UncertaintyParams: ...
-```
 
 ---
 
@@ -366,17 +424,6 @@ A station is dropped for the active aggregation if its valid-data
 fraction is below `min_data_capture` (default 0.75). The fraction is
 computed on the **paired** model+obs series of the active aggregation;
 a NaN in either side disqualifies that timestep.
-
-### 6.4 Public API
-
-```python
-def aggregate_short(hourly: pd.DataFrame, pollutant: str) -> pd.DataFrame: ...
-def aggregate_long (hourly: pd.DataFrame, pollutant: str) -> pd.Series:    ...
-```
-
-`hourly` and the short output are wide DataFrames indexed by
-DateTimeIndex, columns = station codes. The long output is a Series
-indexed by station code.
 
 ---
 
@@ -552,75 +599,6 @@ Classes derived from `Station Type` in `startup.ini`:
 A cell is NaN (with a logged warning) when its class contains fewer than
 2 stations after filtering.
 
-### 7.8 Result containers
-
-```python
-@dataclass(frozen=True)
-class PerStationResult:
-    station: str
-    station_type: Literal["background","traffic","industrial"]
-    area_type:    Literal["urban","suburban","rural"]
-    n_valid_short: int
-    n_valid_long:  int
-
-    # raw paired stats
-    mean_O: float; mean_M: float
-    sigma_O: float; sigma_M: float
-    R: float
-    BIAS: float; RMSE: float; CRMSE: float
-
-    # denominators
-    D_short: float; D_long: float
-
-    # MQI
-    MQI_short: float
-    MQI_long:  float
-
-    # Temporal MPIs
-    TI_B:     float
-    TI_R:     float
-    TI_sigma: float
-
-    # Dynamic-evaluation deltas (feed the SDE plot, §9.6,
-    # and the temporal-coherence MPIs of §7.7)
-    dWS_obs: float; dWS_mod: float
-    dWkWe_obs: float; dWkWe_mod: float
-    dDN_obs: float; dDN_mod: float   # NaN if not hourly
-
-@dataclass(frozen=True)
-class AggregateResult:
-    n_stations: int
-
-    # MQI aggregations (§7.3)
-    MQI_short_p90: float; MQO_short_pass: bool
-    MQI_long_p90:  float; MQO_long_pass:  bool
-
-    # Temporal MPI aggregations (90th-pct, §7.4)
-    TI_B_p90:     float; TI_B_pass:     bool
-    TI_R_p90:     float; TI_R_pass:     bool
-    TI_sigma_p90: float; TI_sigma_pass: bool
-
-    # Spatial MPIs (§7.5) — single numbers
-    SI_RMSE:  float; SI_RMSE_pass:  bool
-    SI_B:     float; SI_B_pass:     bool
-    SI_R:     float; SI_R_pass:     bool
-    SI_sigma: float; SI_sigma_pass: bool
-
-    # Spatial-gradient MPIs (§7.6) — single numbers
-    MPI_UB_RB: float; MPI_UB_RB_pass: bool
-    MPI_UT_UB: float; MPI_UT_UB_pass: bool
-
-    # Temporal-coherence MPIs (§7.7) — 3 × 3 grid
-    # rows: 'seasonal', 'week', 'day'
-    # cols: 'industry', 'traffic', 'background'
-    MPI_coherence: pd.DataFrame           # values
-    MPI_coherence_pass: pd.DataFrame      # booleans
-
-def percentile_90(values: Sequence[float]) -> float: ...
-def compute_per_station(...) -> List[PerStationResult]: ...
-def aggregate(per_station, ...) -> AggregateResult: ...
-```
-
 ---
 
 ## 8. Pipeline (`pipeline.py`)
@@ -643,8 +621,9 @@ Execution order:
    Guidance §5.2.
 8. Build `UncertaintyParams` for short and long aggregations.
 9. `compute_per_station(...)`:
-   - For each station compute every per-station value in
-     `PerStationResult` (§7.8).
+   - For each station compute every per-station value used by the
+     indicators (the paired stats, denominators, MQI, TI and the
+     dynamic-evaluation Δ quantities).
    - This includes the `Δ` quantities needed by §7.7.
 10. `aggregate(...)`:
     - 90th-percentiles of MQI_short, MQI_long, TI_B, TI_R, TI_σ.

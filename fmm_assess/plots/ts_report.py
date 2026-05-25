@@ -60,6 +60,100 @@ _MTYPE_BOX_FILLS = {
 }
 
 
+# ---------------------------------------------------------------------------
+# Visual grouping of the rows on the report. Purely cosmetic: the row order,
+# the values plotted, the aggregations and the CSV outputs are unchanged.
+# Each tuple is ``(title, n_rows)`` and the rows are taken in the same order
+# they are appended below (MQI_short → coherence cells).
+# ---------------------------------------------------------------------------
+_TS_REPORT_GROUPS: list[tuple[str, int]] = [
+    ("Performance in time",                                4),  # MQI_short, TI_B, TI_R, TI_σ
+    ("Performance in space",                               5),  # MQI_long, SI_RMSE, SI_B, SI_R, SI_σ
+    ("Additional indicators: spatial gradients",   2),  # MPI_UT-UB, MPI_UB-RB
+    ("Additional indicators: temporal coherence",  9),  # seas/week/day × ind/tra/bac
+]
+
+
+def _group_layout(y_positions: list[float]) -> list[dict]:
+    """Map ``_TS_REPORT_GROUPS`` to drawing coordinates.
+
+    Given the per-row ``y_positions`` (top-to-bottom, decreasing), return
+    one dict per group with:
+
+      * ``title``  — the group label,
+      * ``y_top``  — y of the topmost row in the group (highest y value),
+      * ``y_bottom`` — y of the bottommost row in the group (lowest y),
+      * ``y_title`` — y at which to anchor the group title (above the
+        topmost row, below the separator),
+      * ``y_sep`` — y at which to draw the separator line ABOVE the group
+        (between this group and the previous one). ``None`` for the first
+        group (no top separator).
+
+    The y-positions are built with a one-unit gap between groups (see
+    ``_build_y_positions``) so titles and separators have room without
+    visually intruding on the rows.
+    """
+    layout: list[dict] = []
+    cursor = 0
+    for i, (title, n) in enumerate(_TS_REPORT_GROUPS):
+        y_top = y_positions[cursor]
+        y_bottom = y_positions[cursor + n - 1]
+        # Separator: half-way into the one-unit gap above this group.
+        # For group 0 there is no separator (top of plot).
+        if i > 0:
+            # ``y_top`` of THIS group + 1 == bottom of previous group.
+            # The gap is one full unit wide. Place the separator at the
+            # midpoint of the gap.
+            y_sep = y_top + 1.0  # at the row-1 line above this group's top
+        else:
+            y_sep = None
+        # Title anchored half a unit above the topmost row — sits clearly
+        # inside the visual region of this group, between the separator
+        # (if any, at y_top + 1) and the topmost row (at y_top).
+        y_title = y_top + 0.5
+        layout.append({
+            "title": title,
+            "y_top": y_top,
+            "y_bottom": y_bottom,
+            "y_title": y_title,
+            "y_sep": y_sep,
+        })
+        cursor += n
+    return layout
+
+
+def _build_y_positions(n_rows: int) -> list[float]:
+    """Top-to-bottom y-coordinates with a one-unit gap between groups.
+
+    Rows are placed at integer y values, but a single full unit of
+    vertical space is reserved between consecutive groups so the
+    separator line and group title have somewhere clean to sit. The
+    output is a flat list of length ``n_rows`` matching the row order
+    used by ``plot_ts_report`` / ``plot_ts_report_plotly``.
+
+    The function checks ``sum(n for _, n in _TS_REPORT_GROUPS) == n_rows``
+    defensively — if a future caller changes the row set without updating
+    the group definition, this will raise and the report falls back to
+    the legacy contiguous layout (see callers).
+    """
+    if sum(n for _, n in _TS_REPORT_GROUPS) != n_rows:
+        # Defensive fallback: keep the contiguous integer layout so a
+        # caller with a non-standard row set still renders.
+        return list(range(n_rows, 0, -1))
+    positions: list[float] = []
+    # Start from the top: y = total_height, working downwards.
+    total_height = n_rows + (len(_TS_REPORT_GROUPS) - 1)
+    y = float(total_height)
+    for gi, (_title, n) in enumerate(_TS_REPORT_GROUPS):
+        for _ in range(n):
+            positions.append(y)
+            y -= 1.0
+        # Skip one unit of vertical space before the next group.
+        if gi < len(_TS_REPORT_GROUPS) - 1:
+            y -= 1.0
+    return positions
+
+
 def _is_mixed(agg_by_type) -> bool:
     """True iff ``agg_by_type`` carries both fixed and indicative aggregates."""
     if not agg_by_type:
@@ -369,8 +463,13 @@ def plot_ts_report(
     n_rows = len(rows)
     # In mixed mode we add a small bit of extra height to fit the type
     # legend in a footer; the TI rows themselves take the same space.
+    # The grouping introduces inter-group gaps plus a topmost title;
+    # height is scaled on the y-position extent (n_rows + 3 gaps + ~1
+    # of headroom) rather than ``n_rows`` alone.
     extra_h = 0.6 if mixed else 0.0
-    fig, ax = plt.subplots(figsize=(10, 0.45 * n_rows + 1.5 + extra_h))
+    n_gaps = max(0, len(_TS_REPORT_GROUPS) - 1)
+    layout_units = n_rows + n_gaps + 1  # rows + inter-group gaps + headroom
+    fig, ax = plt.subplots(figsize=(10, 0.45 * layout_units + 1.5 + extra_h))
 
     # Find sensible x-limits.
     all_finite = []
@@ -389,7 +488,7 @@ def plot_ts_report(
     ax.axvline(1.0, color="#2a7a1f", linewidth=0.8, linestyle="--")
     ax.axvline(-1.0, color="#2a7a1f", linewidth=0.8, linestyle="--")
 
-    y_positions = list(range(n_rows, 0, -1))
+    y_positions = _build_y_positions(n_rows)
     ti_labels = {"MQI_short", "MQI_long", "TI_B", "TI_R", "TI_σ"}
     mpi_distribution_labels = {"MPI_UT-UB", "MPI_UB-RB"}
     si_labels = {"SI_RMSE", "SI_B", "SI_R", "SI_σ"}
@@ -490,7 +589,34 @@ def plot_ts_report(
     ax.set_yticks(y_positions)
     ax.set_yticklabels([r[0] for r in rows], fontsize=9)
     ax.set_xlim(-x_max, x_max * 1.20)
-    ax.set_ylim(0.4, n_rows + 0.6)
+
+    # ---- Group separators + titles (purely cosmetic) -------------------
+    # The four blocks are: Performance in time / in space / additional
+    # spatial gradients / additional temporal coherence. Numerics, row
+    # order and CSV output are unchanged; this only adds horizontal
+    # separator lines and overlaid bold titles to make the structure
+    # readable at a glance. The y-positions already include a one-unit
+    # gap between groups (see ``_build_y_positions``) so the separator
+    # and title sit cleanly inside that gap.
+    groups_layout = _group_layout(y_positions)
+    sep_xmin, sep_xmax = -x_max, x_max
+    # Group titles sit slightly inset from the y-axis (left edge of the
+    # data range) so they don't visually glue to the axis line.
+    title_x = -x_max + 0.08 * x_max
+    for grp in groups_layout:
+        if grp["y_sep"] is not None:
+            ax.plot([sep_xmin, sep_xmax], [grp["y_sep"], grp["y_sep"]],
+                    color="#888888", linewidth=0.6,
+                    linestyle=(0, (4, 2)), zorder=1)
+        ax.text(title_x, grp["y_title"], grp["title"],
+                fontsize=9, fontweight="bold", color="#1f1f1f",
+                ha="left", va="center", zorder=5)
+
+    # Lift the top of the y-axis enough to fit the topmost group title
+    # comfortably (it sits at y_top + 0.5). Half a unit of extra headroom
+    # keeps it from kissing the title bar.
+    y_top_first = y_positions[0]
+    ax.set_ylim(0.4, y_top_first + 1.0)
     ax.set_xlabel("Indicator value")
     title = (f"Temporal–Spatial Report — {pollutant} {year} "
              f"| uncertainty: {uncertainty_def.upper()}")
@@ -738,15 +864,21 @@ def plot_ts_report_plotly(
 
     fig = go.Figure()
 
-    # MPC-fulfilment band.
+    n_rows = len(rows)
+    y_positions = _build_y_positions(n_rows)
+    y_top_first = y_positions[0] if y_positions else float(n_rows)
+    y_axis_top = y_top_first + 1.0
+    y_axis_bottom = 0.4
+
+    # MPC-fulfilment band — spans the data row range (rows + inter-group
+    # gaps) but stops short of the topmost group title bar.
     fig.add_shape(type="rect",
                   x0=-1.0, x1=1.0,
-                  y0=0.4, y1=len(rows) + 0.6,
+                  y0=y_axis_bottom, y1=y_top_first + 0.6,
                   fillcolor="rgba(205, 235, 199, 0.45)",
                   line=dict(color="rgba(0,0,0,0)"),
                   layer="below")
 
-    y_positions = list(range(len(rows), 0, -1))
     BOX_FILL = "#9ec5ed"   # light blue rect fill (matches matplotlib)
     GREY     = "#888888"
     ti_attrs = {"MQI_short", "MQI_long", "TI_B", "TI_R", "TI_sigma"}
@@ -891,13 +1023,41 @@ def plot_ts_report_plotly(
                 font=dict(family="monospace", color=GREY, size=11),
             )
 
-    # Vertical reference lines.
+    # ---- Group separators + titles (purely cosmetic) -------------------
+    # Same logic as the matplotlib backend (see ``_group_layout``); shapes
+    # for separators, annotations for titles. Numerics and CSV outputs
+    # unchanged.
+    groups_layout = _group_layout(y_positions)
+    # Group titles sit slightly inset from the y-axis so they don't
+    # visually glue to the axis line.
+    title_x = -x_max + 0.08 * x_max
+    for grp in groups_layout:
+        if grp["y_sep"] is not None:
+            fig.add_shape(
+                type="line",
+                x0=-x_max, x1=x_max,
+                y0=grp["y_sep"], y1=grp["y_sep"],
+                line=dict(color="#888888", width=0.7, dash="dash"),
+                layer="below",
+            )
+        fig.add_annotation(
+            x=title_x, y=grp["y_title"],
+            xref="x", yref="y",
+            text=f"<b>{grp['title']}</b>",
+            showarrow=False, xanchor="left", yanchor="middle",
+            font=dict(size=11, color="#1f1f1f",
+                      family="Arial, Helvetica, sans-serif"),
+        )
+
+    # Vertical reference lines — span the row range (incl. gaps) but stop
+    # short of the topmost group title.
+    ref_y1 = y_top_first + 0.6
     fig.add_shape(type="line", x0=0, x1=0,
-                  y0=0.4, y1=len(rows) + 0.6,
+                  y0=y_axis_bottom, y1=ref_y1,
                   line=dict(color="black", width=0.5))
     for x in (-1.0, 1.0):
         fig.add_shape(type="line", x0=x, x1=x,
-                      y0=0.4, y1=len(rows) + 0.6,
+                      y0=y_axis_bottom, y1=ref_y1,
                       line=dict(color="#2a7a1f", width=1.0, dash="dash"))
 
     fig.update_xaxes(range=[-x_max, x_max * 1.20],
@@ -907,12 +1067,16 @@ def plot_ts_report_plotly(
         tickmode="array",
         tickvals=y_positions,
         ticktext=[r[0] for r in rows],
-        showgrid=False, zeroline=False, range=[0.4, len(rows) + 0.6],
+        showgrid=False, zeroline=False, range=[y_axis_bottom, y_axis_top],
     )
 
+    # Figure height scales on layout units (rows + inter-group gaps + a
+    # bit of headroom for the topmost title) rather than rows alone.
+    n_gaps = max(0, len(_TS_REPORT_GROUPS) - 1)
+    layout_units = n_rows + n_gaps + 1
     fig.update_layout(
         title=f"Temporal–Spatial Report — {pollutant} {year} | uncertainty: {uncertainty_def.upper()}",
-        width=1100, height=max(500, 32 * len(rows) + 120),
+        width=1100, height=max(500, 32 * layout_units + 120),
         margin=dict(l=120, r=80, t=70, b=60),
         template="plotly_white", showlegend=mixed,
         font=dict(family="Arial, Helvetica, sans-serif", size=11),
