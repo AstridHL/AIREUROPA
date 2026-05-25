@@ -67,16 +67,17 @@ class TestNearestRefStation:
                                    class_ref_filter=_is_ub,
                                    name="UT-UB")
 
-        # Expected: each UT paired with UB1.
-        # UT1: ((42-40) - (26-25)) / D = (2 - 1)/1 = 1.0
-        # UT2: ((49-50) - (26-25)) / D = (-1 - 1)/1 = abs(-2) = 2.0
+        # Expected: each UT paired with UB1, signed per-station values
+        # per IDL DTLight (split denominators; D_long_UT1 = D_long_UB1 = 1.0
+        # here, so split-D equals single-D in this case):
+        # UT1: (42-40)/1 - (26-25)/1 = 2 - 1 = +1.0     (signed)
+        # UT2: (49-50)/1 - (26-25)/1 = -1 - 1 = -2.0    (signed)
         codes = {c for c, _ in pairs}
         vals  = dict(pairs)
         assert codes == {"UT1", "UT2"}
         assert math.isclose(vals["UT1"], 1.0)
-        assert math.isclose(vals["UT2"], 2.0)
-        # p90 across {1, 2} = 1.9 by Eq. 5 (floor(0.9*2)=1, d=0.8 → x[0] + 0.8*(x[1]-x[0]) = 1 + 0.8 = 1.8)
-        # Recompute via the function-of-record to be safe.
+        assert math.isclose(vals["UT2"], -2.0)
+        # p90 is taken over the abs() values, per Mirko's calc_perc.
         expected_p90 = percentile_90([1.0, 2.0])
         assert math.isclose(p90, expected_p90)
 
@@ -132,22 +133,35 @@ class TestNearestRefStation:
         assert math.isclose(vals["UT_right"], 6.0)
 
     def test_per_station_d_long_used(self):
-        """The normalising denominator must be each near-source's own
-        D_long, not a shared value or the reference's D_long."""
+        """The IDL split-D convention: each station term divides by its
+        OWN D_long. Verified by giving the two UT stations DIFFERENT
+        D_long and checking the per-station values differ accordingly.
+
+        With identical raw |Δ_mod − Δ_obs| at both UTs but D_long_UT1=2.0
+        and D_long_UT2=4.0, the IDL formula
+
+            g_s = (M_s − O_s)/D_s − (M_s' − O_s')/D_s'
+
+        gives different src-terms and the same tgt-term for both UTs:
+            UT1: 4/2 − 2/D_ref  = 2 − 2/D_ref
+            UT2: 4/4 − 2/D_ref  = 1 − 2/D_ref
+        """
         ps = [
             _ps("UT1", "traffic",    "urban", 0.0, 0.0,  O_bar=40, M_bar=44, D_long=2.0),
             _ps("UT2", "traffic",    "urban", 0.0, 0.05, O_bar=40, M_bar=44, D_long=4.0),
-            _ps("UB1", "background", "urban", 0.0, 0.1,  O_bar=20, M_bar=22, D_long=999.0),
+            _ps("UB1", "background", "urban", 0.0, 0.1,  O_bar=20, M_bar=22, D_long=1.0),
         ]
         _, pairs = _gradient_mpi(ps, params_long=None,
                                  class_near_filter=_is_ut,
                                  class_ref_filter=_is_ub,
                                  name="UT-UB")
         vals = dict(pairs)
-        # Raw |Δ_mod − Δ_obs| identical for both UTs: ((44-40) - (22-20)) = 2
-        # UT1: 2 / 2.0 = 1.0  ; UT2: 2 / 4.0 = 0.5  (per-station D_long).
-        assert math.isclose(vals["UT1"], 1.0)
-        assert math.isclose(vals["UT2"], 0.5)
+        # Both UTs pair with UB1 (D_ref = 1.0).
+        # UT1: (44-40)/2.0 − (22-20)/1.0 = 2 − 2 = 0.0
+        # UT2: (44-40)/4.0 − (22-20)/1.0 = 1 − 2 = -1.0
+        # Different per-station values prove each src-term uses its OWN D_long.
+        assert math.isclose(vals["UT1"], 0.0, abs_tol=1e-12)
+        assert math.isclose(vals["UT2"], -1.0, abs_tol=1e-12)
 
     def test_reference_without_coords_excluded(self):
         """A reference station with NaN lat/lon is excluded from the

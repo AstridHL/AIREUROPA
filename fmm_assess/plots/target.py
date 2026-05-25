@@ -39,7 +39,10 @@ from fmm_assess.uncertainty import UncertaintyParams
 # Match the FAIRMODE house-style: a single sky blue, no per-type colouring.
 # (Per-station type is more diagnostic in fmm_assess runs than in the mqor
 # demo, but the reference layout this plot mirrors uses a single colour.
-# Switch to per-type colouring by setting _COLOUR_BY_TYPE = True below.)
+# Switch to per-station-TYPE colouring by setting _COLOUR_BY_TYPE = True
+# below — distinct from per-MEASUREMENT-type colouring, which is
+# auto-enabled for mixed-network runs and follows the MQOR convention
+# below.)
 _COLOUR_BY_TYPE = False
 
 _TYPE_COLOURS = {
@@ -48,7 +51,33 @@ _TYPE_COLOURS = {
     "industrial": "#ff7f0e",
 }
 
-_MQOR_BLUE = "#4f80c8"
+# MQOR measurement-type palette: blue for fixed, gold for indicative.
+# These are read at runtime; reproducing the MQOR figures verbatim is the
+# whole point of these constants, so do not retune without checking the
+# reference plots in the FAIRMODE Guidance Document supplementary material.
+_MQOR_BLUE        = "#4f80c8"   # 'fixed' colour
+_MQOR_GOLD        = "#f0a830"   # 'indicative' colour (matches MQOR)
+_MTYPE_COLOURS = {
+    "fixed":      _MQOR_BLUE,
+    "indicative": _MQOR_GOLD,
+}
+
+
+def _is_mixed(params_by_type) -> bool:
+    """Whether the run has both 'fixed' and 'indicative' stations present.
+
+    The plot functions accept the per-type params dict that
+    pipeline.run_assessment builds (``Results.params_short_by_type`` /
+    ``Results.params_long_by_type``). When the dict contains both
+    'fixed' and 'indicative' the plot switches to the MQOR mixed-network
+    layout (colour-coded dots, twin acceptance corridors on the scatter,
+    twin parameter labels on both side panels). When the dict is None,
+    empty, or has only one key, the legacy single-type layout is used.
+    """
+    if not params_by_type:
+        return False
+    keys = set(params_by_type.keys())
+    return "fixed" in keys and "indicative" in keys
 
 
 def _signed_x(s: PerStationResult) -> float:
@@ -91,6 +120,7 @@ def plot_target(
     year: int,
     uncertainty_def: str,
     params_short: UncertaintyParams,
+    params_short_by_type=None,
 ):
     """Render the target diagram.
 
@@ -104,7 +134,20 @@ def plot_target(
         Run metadata; rendered in the side panel.
     params_short : UncertaintyParams
         The full short-term uncertainty parameter row. The side panel
-        renders α, β, RV, U_Or(RV) (CEN) or β, LV, U_φ, U_Of(LV)/LV (AAQD).
+        renders α, β, RV, U_Or(RV) (CEN) or β, LV, U_φ, U_Of(LV)/LV
+        (AAQD). In a mixed-network run this is the *primary* params
+        row (the run-default measurement type); ``params_short_by_type``
+        carries the other row(s).
+    params_short_by_type : dict[str, UncertaintyParams], optional
+        Per-measurement-type short-term params. When both 'fixed' and
+        'indicative' keys are present, the plot switches to the MQOR
+        mixed-network layout: dots are coloured by station
+        measurement_type, a colour-key legend appears at the top, and
+        the side panel shows both rows of parameters
+        (``β_short = 2.2, 1.1`` etc., fixed first then indicative). For
+        runs with only one type present (including all the legacy
+        single-type pipelines), pass ``None`` or a single-key dict — the
+        layout is identical to the previous release.
     """
     # Defensive guard: if a caller is still on the old signature (which
     # passed ``params_short.beta`` — a float — instead of the full object),
@@ -117,9 +160,15 @@ def plot_target(
             "Update the call site to pass params_short instead of "
             "params_short.beta."
         )
+    mixed = _is_mixed(params_short_by_type)
     # Wider canvas to make room for the right-hand legend column.
     fig, ax = plt.subplots(figsize=(10.5, 7.5))
-    fig.subplots_adjust(left=0.07, right=0.70, top=0.94, bottom=0.10)
+    # Mixed-network runs get a slightly higher top margin so the
+    # top-of-axes colour key has somewhere to live without clipping
+    # against the figure border.
+    fig.subplots_adjust(left=0.07, right=0.70,
+                        top=0.88 if mixed else 0.94,
+                        bottom=0.10)
 
     # ---- Plot region: fixed [-2, 2] square, equal aspect ---------------
     LIM = 2.0
@@ -155,7 +204,11 @@ def plot_target(
             ha="right", va="bottom", **label_kwargs)
 
     # ---- Per-station dots ----------------------------------------------
-    plotted_handles: dict = {}
+    # In a mixed run, the colour key is measurement_type (matching MQOR).
+    # In a single-type run, the previous behaviour applies: optional
+    # colour-by-station-type if _COLOUR_BY_TYPE is on, else a single blue.
+    plotted_mtypes: dict = {}     # measurement_type -> handle (for legend)
+    plotted_handles: dict = {}    # station_type -> handle (legacy path)
     for s in per_station:
         if not np.isfinite(s.D_short) or s.D_short <= 0:
             continue
@@ -168,7 +221,11 @@ def plot_target(
         x_p = float(np.clip(x, -LIM, LIM))
         y_p = float(np.clip(bias_n, -LIM, LIM))
 
-        if _COLOUR_BY_TYPE:
+        if mixed:
+            mtype = s.measurement_type or "fixed"
+            colour = _MTYPE_COLOURS.get(mtype, _MQOR_BLUE)
+            label = None  # legend handled at top, not inside axes
+        elif _COLOUR_BY_TYPE:
             colour = _TYPE_COLOURS.get(s.station_type, _MQOR_BLUE)
             label = s.station_type
         else:
@@ -181,6 +238,8 @@ def plot_target(
                     label=(label if (label and label not in plotted_handles) else None))[0]
         if label and label not in plotted_handles:
             plotted_handles[label] = h
+        if mixed:
+            plotted_mtypes.setdefault(s.measurement_type or "fixed", h)
 
     # ---- Axis labels (no top title; metadata lives in the side panel) --
     ax.set_xlabel(r"TI$_{\rm CRMSE}$", fontsize=12)
@@ -190,13 +249,30 @@ def plot_target(
     for spine in ax.spines.values():
         spine.set_visible(False)
 
-    if _COLOUR_BY_TYPE and plotted_handles:
+    # ---- Top legend for mixed-network runs -----------------------------
+    # Match the MQOR layout: small coloured-dot key sitting above the
+    # axes, left-aligned. In single-type runs this block is silent so
+    # the figure remains bit-identical to the previous release.
+    if mixed and plotted_mtypes:
+        from matplotlib.lines import Line2D
+        # Stable ordering: fixed first, indicative second (MQOR convention).
+        order = [m for m in ("fixed", "indicative") if m in plotted_mtypes]
+        handles = [Line2D([0], [0], marker="o", linestyle="",
+                          markersize=8,
+                          markerfacecolor=_MTYPE_COLOURS[m],
+                          markeredgecolor=_MTYPE_COLOURS[m]) for m in order]
+        fig.legend(handles, order,
+                   loc="upper left", bbox_to_anchor=(0.07, 0.97),
+                   ncol=len(order), frameon=False, fontsize=10,
+                   handletextpad=0.4, columnspacing=1.5)
+    elif _COLOUR_BY_TYPE and plotted_handles:
         ax.legend(handles=list(plotted_handles.values()),
                   labels=list(plotted_handles.keys()),
                   loc="lower left", fontsize=9, frameon=False)
 
     # ---- Right-hand legend column --------------------------------------
-    _draw_side_panel(fig, agg, pollutant, year, uncertainty_def, params_short)
+    _draw_side_panel(fig, agg, pollutant, year, uncertainty_def,
+                     params_short, params_short_by_type)
 
     return fig
 
@@ -208,14 +284,35 @@ def _draw_side_panel(
     year: int,
     uncertainty_def: str,
     params_short: UncertaintyParams,
+    params_short_by_type=None,
 ):
-    """Render the right-hand legend column matching the mqor layout."""
+    """Render the right-hand legend column matching the mqor layout.
+
+    In a mixed run (both 'fixed' and 'indicative' rows present) the
+    parameter block shows TWIN VALUES, comma-separated, with ``fixed``
+    first and ``indicative`` second — e.g. ``β_short = 2.2, 1.1``. This
+    mirrors MQOR's by_type display. In a single-type run only the one
+    available row is shown, identical to the previous release.
+    """
     # All text is placed in figure coordinates so it survives any axes resize.
     # The plot area occupies left=0.07..right=0.70; the panel sits in 0.72..0.99.
     x = 0.72
     text_kw = dict(transform=fig.transFigure, fontsize=10, va="top", ha="left")
     head_kw = dict(transform=fig.transFigure, fontsize=11, va="top", ha="left",
                    fontweight="bold")
+
+    mixed = _is_mixed(params_short_by_type)
+    # When mixed, we render twin values in the canonical order
+    # (fixed, indicative). Otherwise we collapse to just the primary
+    # params_short row.
+    if mixed:
+        primary_pairs = [
+            ("fixed", params_short_by_type["fixed"]),
+            ("indicative", params_short_by_type["indicative"]),
+        ]
+    else:
+        primary_pairs = [(params_short.measurement_type or "fixed",
+                          params_short)]
 
     y = 0.92
     line = 0.034
@@ -236,22 +333,34 @@ def _draw_side_panel(
     fig.text(x, y, "Uncertainty",  **head_kw); y -= line
     fig.text(x, y, "Parameters",   **head_kw); y -= line * 1.05
     udef = uncertainty_def.lower()
+
+    # Per-type helper: returns the comma-joined value string in MQOR
+    # canonical (fixed, indicative) order — or a single value when the
+    # run is single-type. Encapsulates the "1.3, 0.87" formatting the
+    # MQOR reference uses verbatim.
+    def _vals(extract, decimals=2, suffix=""):
+        parts = [_fmt(extract(p), decimals) + suffix for _m, p in primary_pairs]
+        return ", ".join(parts)
+
     if udef == "cen":
         # α, β, RV, U_Or(RV)
-        rv  = _reference_value(params_short)
-        upc = _u_of_rv_pct(params_short)
+        # α is the same across measurement types in the bundled CSV
+        # (CEN parameterisation), so it's shown once even in mixed runs.
+        # The other three rows show twin values when mixed.
         fig.text(x, y, fr"α$_{{\rm short}}$ = {_fmt(params_short.alpha, 2)}",  **text_kw); y -= line
-        fig.text(x, y, fr"β$_{{\rm short}}$ = {_fmt(params_short.beta, 2)}",   **text_kw); y -= line
-        fig.text(x, y, fr"RV$_{{\rm short}}$ = {_fmt(rv, 0)}",                 **text_kw); y -= line
-        fig.text(x, y, fr"U$_{{\rm Or}}$(RV$_{{\rm short}}$) = {_fmt(upc, 0)}%", **text_kw); y -= line
+        fig.text(x, y, fr"β$_{{\rm short}}$ = {_vals(lambda p: p.beta, 2)}",   **text_kw); y -= line
+        fig.text(x, y, fr"RV$_{{\rm short}}$ = {_vals(_reference_value, 0)}",  **text_kw); y -= line
+        fig.text(x, y, fr"U$_{{\rm Or}}$(RV$_{{\rm short}}$) = {_vals(_u_of_rv_pct, 0, '%')}", **text_kw); y -= line
     else:
         # AAQD: β, LV, U_φ, U_Of(LV)/LV
-        lv  = _reference_value(params_short)
-        upc = _u_of_rv_pct(params_short)
-        fig.text(x, y, fr"β$_{{\rm short}}$ = {_fmt(params_short.beta, 2)}",   **text_kw); y -= line
-        fig.text(x, y, fr"LV$_{{\rm short}}$ = {_fmt(lv, 0)}",                 **text_kw); y -= line
-        fig.text(x, y, fr"U$_φ$ = {_fmt(params_short.U_phi, 2)}",              **text_kw); y -= line
-        fig.text(x, y, fr"U$_{{\rm Of}}$(LV)/LV = {_fmt(upc, 0)}%",            **text_kw); y -= line
+        # LV is the same across measurement types in the bundled AAQD
+        # CSV (it's the legal limit value, not a DQO setting), so it
+        # appears once. β, U_φ and U_Of(LV)/LV vary and are shown as
+        # twin values.
+        fig.text(x, y, fr"β$_{{\rm short}}$ = {_vals(lambda p: p.beta, 2)}",     **text_kw); y -= line
+        fig.text(x, y, fr"LV$_{{\rm short}}$ = {_fmt(_reference_value(params_short), 0)}", **text_kw); y -= line
+        fig.text(x, y, fr"U$_φ$ = {_vals(lambda p: p.U_phi, 2)}",                **text_kw); y -= line
+        fig.text(x, y, fr"U$_{{\rm Of}}$(LV)/LV = {_vals(_u_of_rv_pct, 0, '%')}", **text_kw); y -= line
     y -= line * 0.4
 
     # ---- Complementary indicators block ----------------------------
@@ -298,8 +407,11 @@ def _fmt(v, decimals: int = 2) -> str:
 
 # Style constants (formerly fmm_assess.plots.plotly._style).
 _PL_MQOR_BLUE      = "#4f80c8"
+_PL_MQOR_GOLD      = "#f0a830"   # matches the matplotlib _MQOR_GOLD
 _PL_MQOR_BAND_FILL = "rgba(221, 230, 245, 0.55)"
 _PL_MQOR_BAND_EDGE = "#4f80c8"
+_PL_MQOR_BAND_FILL_IND = "rgba(240, 168, 48, 0.20)"   # indicative corridor (scatter)
+_PL_MQOR_BAND_EDGE_IND = "#f0a830"
 _PL_DISC_FILL      = "rgba(236, 236, 236, 0.85)"
 _PL_DISC_EDGE      = "black"
 _PL_PASS_GREEN     = "#188a3c"
@@ -309,6 +421,10 @@ _PL_TYPE_COLOURS   = {
     "background": "#1f77b4",
     "traffic":    "#d62728",
     "industrial": "#ff7f0e",
+}
+_PL_MTYPE_COLOURS = {
+    "fixed":      _PL_MQOR_BLUE,
+    "indicative": _PL_MQOR_GOLD,
 }
 _PL_LAYOUT_DEFAULTS = dict(
     template="plotly_white",
@@ -337,10 +453,18 @@ def plot_target_plotly(
     year: int,
     uncertainty_def: str,
     params_short: UncertaintyParams,
+    params_short_by_type=None,
 ):
-    """Short-term Target diagram: TI_CRMSE on x, TI_BIAS on y, |MQI|=1 disc."""
+    """Short-term Target diagram: TI_CRMSE on x, TI_BIAS on y, |MQI|=1 disc.
+
+    See ``plot_target`` for the ``params_short_by_type`` semantics — in
+    short, when a mixed-network run passes the per-type dict the plot
+    splits dots into one trace per measurement type (colour-coded), and
+    the side panel emits twin parameter values.
+    """
     if go is None:
         raise RuntimeError("plotly is not installed")
+    mixed = _is_mixed(params_short_by_type)
     fig = go.Figure()
 
     # Unit MQO-fulfilment disc.
@@ -353,31 +477,50 @@ def plot_target_plotly(
     ))
 
     # Per-station target points: TI_CRMSE_x (signed) on x, TI_B on y.
-    # NB: use the same `_signed_x` helper as the matplotlib version above,
+    # Group by measurement_type so we can emit one trace per type
+    # (gives plotly its own legend entry per type when mixed, and a
+    # native click-to-toggle behaviour at no extra cost).
+    # Use the same `_signed_x` helper as the matplotlib version above,
     # so the sign convention (|σ_M − σ_O| vs √(2·σ_O·σ_M·(1−R))) is
     # identical and the two backends produce points at identical positions.
-    xs, ys, codes, mqis = [], [], [], []
+    groups: dict = {}   # mtype -> dict of arrays
     for s in per_station:
         if not (np.isfinite(s.MQI_short) and np.isfinite(s.TI_B)
                 and np.isfinite(s.D_short) and s.D_short > 0):
             continue
-        xs.append(_signed_x(s))
-        ys.append(float(s.TI_B))
-        codes.append(s.station)
-        mqis.append(float(s.MQI_short))
+        mtype = (s.measurement_type or "fixed") if mixed else "_pooled"
+        g = groups.setdefault(mtype, {"x": [], "y": [], "codes": [], "mqis": []})
+        g["x"].append(_signed_x(s))
+        g["y"].append(float(s.TI_B))
+        g["codes"].append(s.station)
+        g["mqis"].append(float(s.MQI_short))
 
-    fig.add_trace(go.Scatter(
-        x=xs, y=ys, mode="markers",
-        marker=dict(color=_PL_MQOR_BLUE, size=9, line=dict(color=_PL_MQOR_BLUE, width=0)),
-        customdata=np.array([codes, mqis], dtype=object).T,
-        hovertemplate=(
-            "<b>%{customdata[0]}</b><br>"
-            "TI_CRMSE: %{x:.3f}<br>"
-            "TI_B: %{y:.3f}<br>"
-            "MQI_short: %{customdata[1]:.3f}<extra></extra>"
-        ),
-        showlegend=False,
-    ))
+    # Stable ordering: fixed first, indicative second; pooled trace
+    # falls through to the single-type branch and uses MQOR blue.
+    if mixed:
+        order = [m for m in ("fixed", "indicative") if m in groups]
+    else:
+        order = list(groups.keys())
+
+    for mtype in order:
+        g = groups[mtype]
+        colour = (_PL_MTYPE_COLOURS.get(mtype, _PL_MQOR_BLUE)
+                  if mixed else _PL_MQOR_BLUE)
+        legend_name = mtype if mixed else None
+        fig.add_trace(go.Scatter(
+            x=g["x"], y=g["y"], mode="markers",
+            name=legend_name,
+            marker=dict(color=colour, size=9,
+                        line=dict(color=colour, width=0)),
+            customdata=np.array([g["codes"], g["mqis"]], dtype=object).T,
+            hovertemplate=(
+                "<b>%{customdata[0]}</b><br>"
+                "TI_CRMSE: %{x:.3f}<br>"
+                "TI_B: %{y:.3f}<br>"
+                "MQI_short: %{customdata[1]:.3f}<extra></extra>"
+            ),
+            showlegend=bool(mixed),
+        ))
 
     # Quadrant labels — placed on the axes near the outer frame, matching
     # the matplotlib reference. Top/bottom labels sit centred on the y-axis
@@ -415,17 +558,51 @@ def plot_target_plotly(
                      title="TI<sub>BIAS</sub>", title_standoff=10)
 
     # Right-hand side-panel content as figure annotations.
-    _pl_add_side_panel(fig, agg, pollutant, year, uncertainty_def, params_short)
+    _pl_add_side_panel(fig, agg, pollutant, year, uncertainty_def,
+                       params_short, params_short_by_type)
 
+    # When the plot is mixed we want the per-type legend visible at the
+    # top-left; in single-type mode we keep the original "no legend"
+    # behaviour so the figure remains bit-identical to the previous
+    # release.
+    layout_kw = dict(_PL_LAYOUT_DEFAULTS)
+    if mixed:
+        layout_kw["showlegend"] = True
+        layout_kw["legend"] = dict(
+            orientation="h",
+            yanchor="bottom", y=1.02,
+            xanchor="left", x=0.0,
+        )
     fig.update_layout(
         width=1000, height=720,
-        **_PL_LAYOUT_DEFAULTS,
+        **layout_kw,
     )
     return fig
 
 
-def _pl_add_side_panel(fig, agg, pollutant, year, uncertainty_def, params_short):
-    """Right-hand legend annotations, mirroring the matplotlib side panel."""
+def _pl_add_side_panel(fig, agg, pollutant, year, uncertainty_def, params_short,
+                       params_short_by_type=None):
+    """Right-hand legend annotations, mirroring the matplotlib side panel.
+
+    Honours the same mixed-network display convention as the matplotlib
+    counterpart: parameter rows show twin values
+    (``β<sub>short</sub> = 2.2, 1.1``) when both 'fixed' and
+    'indicative' rows are present in ``params_short_by_type``.
+    """
+    mixed = _is_mixed(params_short_by_type)
+    if mixed:
+        primary_pairs = [
+            ("fixed", params_short_by_type["fixed"]),
+            ("indicative", params_short_by_type["indicative"]),
+        ]
+    else:
+        primary_pairs = [(params_short.measurement_type or "fixed",
+                          params_short)]
+
+    def _vals(extract, dp=2, suffix=""):
+        return ", ".join(_pl_fmt(extract(p), dp) + suffix
+                         for _m, p in primary_pairs)
+
     short_pass = bool(agg.MQO_short_pass)
     long_pass  = bool(agg.MQO_long_pass)
     short_colour = _PL_PASS_GREEN if short_pass else _PL_FAIL_RED
@@ -445,22 +622,20 @@ def _pl_add_side_panel(fig, agg, pollutant, year, uncertainty_def, params_short)
     ]
     udef = uncertainty_def.lower()
     if udef == "cen":
-        rv  = float(params_short.RV)
-        upc = float(params_short.Urv) * 100.0
+        # α stays single (shared across types in the bundled CSV).
         lines += [
             (f"α<sub>short</sub> = {_pl_fmt(params_short.alpha)}", "#000"),
-            (f"β<sub>short</sub> = {_pl_fmt(params_short.beta)}",  "#000"),
-            (f"RV<sub>short</sub> = {_pl_fmt(rv, 0)}",             "#000"),
-            (f"U<sub>Or</sub>(RV<sub>short</sub>) = {_pl_fmt(upc, 0)}%", "#000"),
+            (f"β<sub>short</sub> = {_vals(lambda p: p.beta)}",  "#000"),
+            (f"RV<sub>short</sub> = {_vals(lambda p: p.RV, 0)}",             "#000"),
+            (f"U<sub>Or</sub>(RV<sub>short</sub>) = {_vals(lambda p: p.Urv * 100, 0, '%')}", "#000"),
         ]
     else:
-        lv  = float(params_short.LV)
-        upc = float(params_short.U_Ofix_LV_rel) * 100.0
+        # AAQD: β, U_φ, U_Of(LV)/LV vary; LV is the same legal limit.
         lines += [
-            (f"β<sub>short</sub> = {_pl_fmt(params_short.beta)}",  "#000"),
-            (f"LV<sub>short</sub> = {_pl_fmt(lv, 0)}",             "#000"),
-            (f"U<sub>φ</sub> = {_pl_fmt(params_short.U_phi)}",     "#000"),
-            (f"U<sub>Of</sub>(LV)/LV = {_pl_fmt(upc, 0)}%",        "#000"),
+            (f"β<sub>short</sub> = {_vals(lambda p: p.beta)}",  "#000"),
+            (f"LV<sub>short</sub> = {_pl_fmt(params_short.LV, 0)}",             "#000"),
+            (f"U<sub>φ</sub> = {_vals(lambda p: p.U_phi)}",     "#000"),
+            (f"U<sub>Of</sub>(LV)/LV = {_vals(lambda p: p.U_Ofix_LV_rel * 100, 0, '%')}",        "#000"),
         ]
     lines += [
         ("", "#000"),
