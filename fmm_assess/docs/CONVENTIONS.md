@@ -45,25 +45,33 @@ AAQD prescribes different uncertainty parameters (`α`, `U_{O,r}(RV)`,
 and in general `β`) for the two types. `fmm_assess` resolves this at
 two levels:
 
-- **Per-station denominator** — each station's `D` is computed from
-  **its own** `U_O` curve, selected by `Station.measurement_type`
-  (`fixed` ⇒ fixed row of the parameter CSV, `indicative` ⇒
-  indicative row). A fixed station is therefore always normalised by
-  the fixed-station uncertainty, an indicative station by the
-  indicative one. No averaging across types happens at the station
-  level.
-- **Network-level denominator** — `D_short` (in MQI_short, TI rows)
-  and `D_sp` (in SI rows) involve `RMSU` aggregated across the
-  population that feeds the indicator. Two values are reported:
-  - In `summary_<run>.csv` (pooled), `RMSU` is taken over all
-    stations regardless of type — this gives the overall network
-    figure but mixes two uncertainty regimes in one denominator.
-  - In `summary_by_type_<run>.csv` (per-type), `RMSU` and `β` are
-    taken from the relevant sub-population only — this is the
-    AAQD-aligned form and should be used for formal compliance.
-- **SI is the exception**: `D_sp` for a mixed network has no clean
-  pooled interpretation, so pooled `SI_*` are written as `NaN` and
-  only the per-type values are meaningful. Matches MQOR's
+- **Per-station denominator (always per-station).** Each station's
+  `D_short` and `D_long` are computed from **its own** `U_O` curve,
+  selected by `Station.measurement_type` (`fixed` ⇒ fixed row of the
+  parameter CSV, `indicative` ⇒ indicative row). The `RMSU_O` inside
+  `D_short` is the RMS of the uncertainty curve evaluated at **that
+  station's own time series**, not across stations. A fixed station is
+  therefore always normalised by the fixed-station uncertainty, an
+  indicative station by the indicative one. No averaging across types
+  happens at the station level.
+- **Network-level p90 aggregation.** For per-station indicators
+  (MQI_short, MQI_long, TI_*, and the per-station MPI gradient /
+  coherence distributions) the network value is the 90th percentile
+  across stations. This aggregation step is reported **twice**:
+  - In `summary_<run>.csv` (pooled), the p90 is taken over all
+    stations regardless of type — useful for an overall MQO statement
+    when both sub-networks are equally weighted.
+  - In `summary_by_type_<run>.csv` (per-type), the p90 is taken
+    within each measurement-type subset — this is the AAQD-aligned
+    view for formal compliance, since fixed and indicative stations
+    have separate `β` and MPC thresholds.
+- **`D_sp` (the SI denominator) is the only genuinely network-level
+  denominator** in the package. It uses `RMSU_Ō` aggregated across
+  station annual means, and `β_long` from one parameter row — both of
+  which would have to combine the two uncertainty regimes for a mixed
+  network. There is no clean way to do this, so pooled `SI_*` are
+  written as `NaN` in mixed runs and only the per-type SI values in
+  `summary_by_type_<run>.csv` are meaningful. Matches MQOR's
   `calc_longterm_type_stats` policy.
 
 See [`INDICATORS.md` — Mixed measurement types](INDICATORS.md#mixed-measurement-types-fixed--indicative)
