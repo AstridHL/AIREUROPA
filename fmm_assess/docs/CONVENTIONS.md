@@ -63,8 +63,8 @@ two levels:
     when both sub-networks are equally weighted.
   - In `summary_by_type_<run>.csv` (per-type), the p90 is taken
     within each measurement-type subset — this is the AAQD-aligned
-    view for formal compliance, since fixed and indicative stations
-    have separate `β` and MPC thresholds.
+    view, since fixed and indicative stations have separate `β` and
+    MPC thresholds.
 - **`D_sp` (the SI denominator) is the only genuinely network-level
   denominator** in the package. It uses `RMSU_Ō` aggregated across
   station annual means, and `β_long` from one parameter row — both of
