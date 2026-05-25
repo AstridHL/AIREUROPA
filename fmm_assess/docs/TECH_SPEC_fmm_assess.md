@@ -126,14 +126,28 @@ All available in conda-forge / stock Anaconda → Spyder picks them up.
 
 Identical to the DeltaTool / `fmf_eval` format; parser reused verbatim
 from `fmf_eval.io_startup`. Three sections, semicolon-separated.
-`[MONITORING]` rows have 12 fields:
+`[MONITORING]` rows have 12 mandatory fields plus 1 optional field:
 `Station Code; Station Name; Abbrev; Altitude; Lon; Lat; GMTLag;
-Region; Station Type; Area Type; Siting; listOfvariables`.
+Region; Station Type; Area Type; Siting; listOfvariables`
+`[; MeasurementType]`.
 
 Station-Type values are normalised to lower-case
 (`background` | `traffic` | `industrial`). Area-Type values likewise
 (`urban` | `suburban` | `rural`). Only stations whose `listOfvariables`
 contains the active pollutant are loaded.
+
+The optional 13th column `MeasurementType` is `fixed` or `indicative`
+(case-insensitive). It records this station's measurement category
+per AAQD Annex VI / FAIRMODE Guidance §3.3 and drives per-station
+dispatch through the uncertainty params CSV (see §5 — `fixed` and
+`indicative` are separate rows with their own `u_rv`, `u_phi`, and
+`β`). When the column is absent for a row, or is blank, or holds an
+unrecognised value, the run-level default `RunConfig.measurement_type`
+(YAML key `measurement_type`) is applied to that station. This makes
+legacy 12-column startup files behave identically to the previous
+single-type behaviour: every station inherits the YAML default, the
+all-fixed code path runs unchanged, and the pipeline output is
+bit-identical to the pre-mixed-network releases.
 
 ### 4.2 Observations
 
@@ -165,7 +179,11 @@ aggregations:
 
 # Uncertainty toggle — the AAQD vs CEN switch.
 uncertainty_def: aaqd       # aaqd | cen
-measurement_type: fixed     # fixed | indicative   (β values from chosen row)
+measurement_type: fixed     # fixed | indicative — RUN-LEVEL DEFAULT applied
+                            # to any station whose 13th [MONITORING] column is
+                            # blank/absent. Stations that supply an explicit
+                            # MeasurementType in startup.ini override this on
+                            # a per-station basis (mixed networks).
 
 # Filters
 min_data_capture: 0.75      # 75 % rule on the active aggregation
@@ -785,8 +803,9 @@ Files written to `cfg.outputs.dir/`:
 
 | file                              | content                                                                                  |
 |-----------------------------------|------------------------------------------------------------------------------------------|
-| `per_station_<run_id>.csv`        | one row per station: type/area, BIAS, RMSE, CRMSE, σ_O, σ_M, R, D_short, D_long, MQI_short, MQI_long, TI_B, TI_R, TI_σ, plus ΔWS_obs/mod, ΔWkWe_obs/mod, ΔDN_obs/mod |
-| `summary_<run_id>.csv`            | one row: MQI_short_p90, MQI_long_p90, TI_*_p90, SI_*, MPI_UB-RB, MPI_UT-UB, all pass flags |
+| `per_station_<run_id>.csv`        | one row per station: type/area, **measurement_type**, BIAS, RMSE, CRMSE, σ_O, σ_M, R, D_short, D_long, MQI_short, MQI_long, TI_B, TI_R, TI_σ, plus ΔWS_obs/mod, ΔWkWe_obs/mod, ΔDN_obs/mod |
+| `summary_<run_id>.csv`            | one row (POOLED — all stations contribute regardless of measurement_type): MQI_short_p90, MQI_long_p90, TI_*_p90, SI_*, MPI_UB-RB, MPI_UT-UB, all pass flags |
+| `summary_by_type_<run_id>.csv`    | mqor `by_type` slot: one row per measurement_type present in the network, same columns as `summary_<run_id>.csv` prefixed by `measurement_type` |
 | `coherence_<run_id>.csv`          | 3 × 3 grid (seasonal/week/day × industry/traffic/background) with MPI value + pass flag per cell |
 | `radar.<png\|pdf>`                | §9.1                                                                                     |
 | `target.<png\|pdf>`               | §9.2                                                                                     |

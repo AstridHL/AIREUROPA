@@ -85,6 +85,17 @@ class PerStationResult:
     lat: float = float("nan")
     lon: float = float("nan")
 
+    # Measurement type ('fixed' | 'indicative') — drives the U(O) curve
+    # used to normalise this station's MQI / TI indicators. Populated by
+    # the pipeline from Station.measurement_type (which in turn comes
+    # from the optional 13th column of startup.ini, falling back to the
+    # run-level default). Defaulted-string so legacy code paths that
+    # construct PerStationResult by keyword without supplying this field
+    # keep working — see e.g. tests/test_gradient_mpi.py and
+    # tests/test_indicators.py, which build PerStationResult directly to
+    # exercise the aggregation logic without going through the pipeline.
+    measurement_type: str = "fixed"
+
 
 @dataclass(frozen=True)
 class AggregateResult:
@@ -240,6 +251,41 @@ def _delta_day_night(values: pd.Series, gmt_lag: int, is_hourly: bool) -> float:
     return float(np.mean(day) - np.mean(night))
 
 
+def _resolve_params(
+    params: "UncertaintyParams | Dict[str, UncertaintyParams]",
+    measurement_type: str,
+    arg_name: str,
+) -> "UncertaintyParams":
+    """Look up the UncertaintyParams for a station's measurement_type.
+
+    Supports two call conventions:
+
+      * **Legacy** (mqor-style single-type runs): ``params`` is a single
+        :class:`UncertaintyParams` object — used directly regardless of
+        ``measurement_type``. This preserves the original
+        ``compute_per_station`` signature for callers that don't care
+        about mixed networks (and for backward-compat tests that
+        construct one UncertaintyParams and pass it in).
+      * **Mixed-network**: ``params`` is a ``dict`` keyed by
+        ``measurement_type`` (``'fixed' | 'indicative'``). The dict is
+        usually populated lazily by the pipeline, holding only the
+        types that actually appear in the network — see
+        ``pipeline._load_uncertainty_for_types``. A KeyError here is a
+        pipeline bug (the dict should be built from the same station
+        list).
+    """
+    if isinstance(params, dict):
+        try:
+            return params[measurement_type]
+        except KeyError as e:
+            raise KeyError(
+                f"compute_per_station: {arg_name} dict has no entry for "
+                f"measurement_type={measurement_type!r}. Got keys: "
+                f"{sorted(params.keys())}"
+            ) from e
+    return params
+
+
 def compute_per_station(
     obs_short_hourly: pd.DataFrame,   # the *hourly* obs, used for the Δ
     mod_short_hourly: pd.DataFrame,   # the *hourly* mod, used for the Δ
@@ -248,11 +294,28 @@ def compute_per_station(
     obs_long: pd.Series,              # annual means
     mod_long: pd.Series,
     stations,                          # dict[code -> Station]
-    params_short: UncertaintyParams,
-    params_long: UncertaintyParams,
+    params_short,                      # UncertaintyParams OR dict[type → UncertaintyParams]
+    params_long,                       # UncertaintyParams OR dict[type → UncertaintyParams]
     is_short_hourly: bool,
 ) -> List[PerStationResult]:
-    """Compute every per-station quantity. Returns one row per station."""
+    """Compute every per-station quantity. Returns one row per station.
+
+    ``params_short`` / ``params_long`` accept two forms (see
+    :func:`_resolve_params` for the dispatch rule):
+
+      * a single :class:`UncertaintyParams` — applied to every station
+        (legacy / single-measurement-type runs);
+      * a ``dict[str, UncertaintyParams]`` keyed by measurement type
+        (``'fixed' | 'indicative'``) — each station's
+        ``Station.measurement_type`` selects its own row, so a network
+        with mixed fixed and indicative stations gets each station's
+        MQI / TI normalised by the correct ``U(O)`` curve.
+
+    The dispatch is per-station per-aggregation and is independent
+    across the two calls (``params_short`` and ``params_long``), so a
+    network can also mix definitions (e.g. all-fixed short-term + a
+    handful of indicative annual readings) without special-casing here.
+    """
     rows: List[PerStationResult] = []
     common = sorted(
         set(obs_short.columns) & set(mod_short.columns)
@@ -261,6 +324,17 @@ def compute_per_station(
     )
     for code in common:
         st = stations[code]
+
+        # --- Resolve per-station uncertainty params -----------------------
+        # st.measurement_type drives which row of the params CSV applies to
+        # this station. The pipeline guarantees st.measurement_type is set
+        # (apply_run_default_type fills blanks with the run default), so by
+        # the time we get here it's either 'fixed' or 'indicative'.
+        # When the caller passed a single UncertaintyParams (legacy single-
+        # type runs), the dispatch is a no-op — see _resolve_params.
+        st_mtype = st.measurement_type or "fixed"
+        p_short = _resolve_params(params_short, st_mtype, "params_short")
+        p_long  = _resolve_params(params_long,  st_mtype, "params_long")
 
         # Short-term paired arrays.
         O_s = obs_short[code].to_numpy(dtype=float)
@@ -285,14 +359,14 @@ def compute_per_station(
 
         # Denominators (mqor: sqrt(1+β²) · RMSU_O).
         if n_short > 0:
-            rmsu_short = rmsu(O_s[finite_short], params_short)
-            D_short = _stringency(params_short.beta) * rmsu_short
+            rmsu_short = rmsu(O_s[finite_short], p_short)
+            D_short = _stringency(p_short.beta) * rmsu_short
         else:
             D_short = float("nan")
 
         if n_long > 0:
-            rmsu_long = rmsu(np.array([O_y]), params_long)
-            D_long = _stringency(params_long.beta) * rmsu_long
+            rmsu_long = rmsu(np.array([O_y]), p_long)
+            D_long = _stringency(p_long.beta) * rmsu_long
         else:
             D_long = float("nan")
 
@@ -341,6 +415,7 @@ def compute_per_station(
             dWkWe_obs=dWkWe_obs, dWkWe_mod=dWkWe_mod,
             dDN_obs=dDN_obs, dDN_mod=dDN_mod,
             lat=float(st.lat), lon=float(st.lon),
+            measurement_type=st_mtype,
         ))
 
     return rows
@@ -359,7 +434,27 @@ def _spatial_indicators(
 
     First reduce each station to its annual mean (already in O_bar / M_bar),
     then apply paired statistics across the station population.
+
+    Mixed-network policy (matching MQOR):
+        MQOR computes SI exclusively per measurement type (see
+        ``mqor::calc_longterm_type_stats``), using each type's own
+        ``params_long``. There is no pooled SI in MQOR.
+
+        Accordingly, when ``per_station`` contains more than one
+        distinct ``measurement_type``, this function returns NaN for
+        all four indicators. The caller (``aggregate_indicators``)
+        will still build per-type aggregates separately by passing
+        single-type subsets, and those per-type SIs are correct.
+
+        Consumers (radar, ts_report, summary CSVs) treat a NaN pooled
+        SI as a signal to look at ``agg_by_type`` instead.
     """
+    # Mixed-network short-circuit.
+    mtypes = {(s.measurement_type or "fixed") for s in per_station}
+    if len(mtypes) > 1:
+        return {"SI_RMSE": float("nan"), "SI_B": float("nan"),
+                "SI_R": float("nan"), "SI_sigma": float("nan")}
+
     O = np.array([s.O_bar for s in per_station], dtype=float)
     M = np.array([s.M_bar for s in per_station], dtype=float)
     finite = ~(np.isnan(O) | np.isnan(M))
@@ -406,33 +501,45 @@ def _gradient_mpi(
     class_ref_filter,
     name: str,
 ) -> tuple[float, list[tuple[str, float]]]:
-    """MPI for a spatial gradient between two station classes (§3.7.3 Eqs. 13–14).
+    """MPI for a spatial gradient between two station classes (IDL DTLight).
 
     Follows the IDL DeltaToolLight convention (``DTLprog.pro`` lines
-    498–531): for each station ``s`` in the "near-source" class (e.g. UT
-    or UB), pair it with the **geographically nearest** station of the
-    reference class (e.g. UB or RB) using equirectangular great-circle
-    distance, then form the normalised gradient
+    498–531) — and its Python port by M. Marioni / D. De Marchi
+    (``indicators/DTL/core/dtl.py``: ``evaluate_dyn_deviation`` plus
+    ``_calc_and_store``):
 
-        INC_obs_s   = O_s   − O_s_ref_nearest
-        INC_mod_s   = M_s   − M_s_ref_nearest
-        Δ_s         = | INC_mod_s − INC_obs_s |
-        MPI_s       = Δ_s / (√(1+β²) · U(Ō_s))      ← s.D_long
+    1. For each station ``s`` in the "near-source" class (e.g. UT or
+       UB), pair it with the **geographically nearest** station of the
+       reference class (e.g. UB or RB) using equirectangular great-
+       circle distance.
 
-    Cell scalar = percentile_90 across {MPI_s} over near-source stations.
+    2. Compute a **signed** per-station normalised gradient with
+       **separate** denominators for the source and target terms:
 
-    The denominator is identical to all other §3.7 indicators
-    (MQI, TI, SI, coherence): √(1+β²)·U(Ō_s). This is both the FAIRMODE
-    Guidance Document v4.0 master-formula convention AND DTL's
-    ``betaY·critY`` (where ``betaY`` is already √(1+β²) in DTL's
-    ``GoalsCriteria.pro``).
+           g_s = (M_s − O_s) / D_s    −    (M_s' − O_s') / D_s'
+
+       where ``D = √(1+β²) · U(Ō)`` is each station's own master-
+       formula denominator (= ``s.D_long``), so the two stations use
+       different denominators in general.
+
+    3. The cell scalar is the 90th-percentile of the **absolute
+       values** of the per-station signed gradients across near-source
+       stations — matching Mirko's ``calc_perc`` (``utils.py`` line
+       218: ``arr1 = np.abs(finite_arr)`` before the percentile).
+
+    This is different from MQOR's "single-D pulled out + ``|·|`` per
+    station" form. We retain that MQOR/§3.7.3-style convention for
+    every other indicator (TI, SI, MQI); only the two spatial
+    gradients and the temporal-coherence cells now follow the IDL
+    convention by user request.
 
     Returns:
         (p90, per_station_pairs) — p90 is the cell scalar, and
-        per_station_pairs is a list of (station_code, MPI_s) tuples
-        for each near-source station with a finite MPI_s, in the same
-        order as the near-source subset. ``ts_report`` uses this list
-        to show the station-level distribution behind the cell.
+        per_station_pairs is a list of ``(station_code, g_s)``
+        tuples with the **signed** per-station value (one per
+        near-source station with a finite g_s, in the same order
+        as the near-source subset). ts_report consumes the signed
+        list to show the station-level gradient distribution.
     """
     near = [s for s in per_station if class_near_filter(s)]
     ref  = [s for s in per_station if class_ref_filter(s)]
@@ -455,11 +562,30 @@ def _gradient_mpi(
 
     ref_lat = np.array([r.lat for r in ref_usable], dtype=float)
     ref_lon = np.array([r.lon for r in ref_usable], dtype=float)
-    ref_O   = np.array([r.O_bar for r in ref_usable], dtype=float)
-    ref_M   = np.array([r.M_bar for r in ref_usable], dtype=float)
+    ref_O   = np.array([r.O_bar  for r in ref_usable], dtype=float)
+    ref_M   = np.array([r.M_bar  for r in ref_usable], dtype=float)
+    ref_D   = np.array([r.D_long for r in ref_usable], dtype=float)
 
-    # Per-station normalised gradient vs the geographically nearest
-    # reference-class station (DTL equirectangular distance).
+    # Per-station signed normalised gradient vs the geographically nearest
+    # reference-class station — SPLIT denominators per IDL DTLight
+    # (DTLprog.pro lines 506–508):
+    #
+    #     dynDEs[8,s] = mean(M_s) / (β·U(Ō_s))       ; pre-stored
+    #     dynDEs[9,s] = mean(O_s) / (β·U(Ō_s))       ; pre-stored
+    #     difut = dynDEs[8,s_near] - dynDEs[9,s_near]
+    #     difub = dynDEs[8,s_ref ] - dynDEs[9,s_ref ]
+    #     hlpj  = difut - difub                       ; signed
+    #
+    # Algebraically:
+    #     g_s = (M_s − O_s)/D_s − (M_s' − O_s')/D_s'
+    #
+    # Each station term uses its OWN D (its own √(1+β²)·U(Ō)) — not a
+    # single D_s pulled out, as our earlier MQOR-aligned form did. This
+    # matches the Python port by M. Marioni / D. De Marchi
+    # (indicators/DTL/core/dtl.py ``_calc_and_store`` lines 504–516,
+    # storing ``mod_corrected_mean = mean_mod/resHelp_long`` and
+    # ``obs_corrected_mean = mean_obs/resHelp_long`` per station, then
+    # ``final = src_diff - tgt_diff`` per the IDL).
     per_station_pairs: list[tuple[str, float]] = []
     for s in near:
         if not (np.isfinite(s.O_bar) and np.isfinite(s.M_bar)
@@ -476,16 +602,25 @@ def _gradient_mpi(
         cos_lat2 = np.cos(np.deg2rad(lat2))
         d2 = dlat * dlat + (dlon * cos_lat2) ** 2
         j_near = int(np.argmin(d2))
-        inc_obs = float(s.O_bar) - float(ref_O[j_near])
-        inc_mod = float(s.M_bar) - float(ref_M[j_near])
-        mpi_s = abs(inc_mod - inc_obs) / float(s.D_long)
-        per_station_pairs.append((s.station, mpi_s))
+        D_ref = float(ref_D[j_near])
+        if not (np.isfinite(D_ref) and D_ref > 0):
+            continue
+        # Split denominators — match IDL literal.
+        src_term = (float(s.M_bar)        - float(s.O_bar))        / float(s.D_long)
+        tgt_term = (float(ref_M[j_near])  - float(ref_O[j_near]))  / D_ref
+        g_s = src_term - tgt_term            # signed
+        per_station_pairs.append((s.station, g_s))
 
     if len(per_station_pairs) < 2:
         logger.warning("MPI %s: fewer than 2 finite near-source values, NaN", name)
         return float("nan"), per_station_pairs
 
-    p90 = percentile_90([d for _code, d in per_station_pairs])
+    # p90 is taken over the ABSOLUTE values of the signed per-station
+    # gradients, mirroring Mirko's ``calc_perc`` (utils.py line 218:
+    # ``arr1 = np.abs(finite_arr)`` before the percentile). The stored
+    # per-station distribution remains signed so ts_report can show the
+    # actual gradient directions.
+    p90 = percentile_90([abs(d) for _code, d in per_station_pairs])
     return float(p90), per_station_pairs
 
 
@@ -497,37 +632,31 @@ def _coherence_mpi_for_cell(
 ) -> tuple[float, np.ndarray]:
     """One cell of the §3.7.3 3×3 grid (one contrast × one station-type class).
 
-    Indicator definition follows the FAIRMODE Guidance Document v4.0
-    (JRC146736) §3.7.3 Table 5: the temporal-coherence MPI for each
-    (contrast, class) is normalised by
+    Indicator definition follows the IDL DeltaToolLight reference
+    (``DTLprog.pro`` lines 391–401 + 578, 585, 591) — and its Python
+    port by M. Marioni / D. De Marchi (``indicators/DTL/core/dtl.py``:
+    ``evaluate_season_stats``):
 
-        D = √(1 + β²_long) · RMSU_O̅
+        Δ_s = ( (M_high_s − O_high_s) − (M_low_s − O_low_s) )
+              / ( √(1 + β²_long) · U(Ō_s) )
 
-    — i.e. the same master-formula denominator as the MQI and the
-    TI/SI complementary indicators. This denominator is also what the
-    IDL DTL code uses: in DTL's ``GoalsCriteria.pro`` the stored
-    ``betaH`` / ``betaY`` are already pre-multiplied to
-    ``√(1 + β²_CEN)``, so DTL's ``betaY · critY`` equals
-    ``√(1 + β²) · RMSU_O̅``. mqor / fmm_assess / DTL all share the
-    same denominator for the coherence MPIs.
+    The per-station value is **signed**: no absolute value is taken
+    when forming Δ_s. The cell scalar is the 90th-percentile of the
+    **absolute values** of the per-station Δ_s across stations of the
+    class — matching Mirko's ``calc_perc`` (``utils.py`` line 218:
+    ``arr1 = np.abs(finite_arr)`` before the percentile).
 
-    For each station ``s`` in the class, we compute the normalised
-    per-station gradient
-
-        Δ_s = | (M_high_s − O_high_s) − (M_low_s − O_low_s) |
-              / ( √(1 + β²) · U(Ō_s) )
-
-    using each station's own U(Ō_s) (matching what DTL does
-    operationally inside the per-station loop), then return the
-    90th-percentile across stations of that class via Eq. 5 of the
-    Guidance Document — the same percentile rule that governs every
-    other p90 indicator in the document.
+    The denominator ``D = √(1 + β²_long) · U(Ō_s)`` is identical to
+    the master-formula denominator used by MQI and the TI/SI
+    indicators, and matches DTL's ``betaY·critY`` (DTL stores
+    ``betaY = √(1 + β²_CEN)`` directly in ``GoalsCriteria.pro``).
 
     Returns:
-        (p90, per_station_values) — p90 is the cell scalar, and
-        per_station_values is the vector of |Δ_s| (one per station, in
-        the same order as ``per_station_subset``); ``ts_report`` uses
-        this vector to show the station-level distribution.
+        (p90_abs, per_station_values) — p90_abs is the cell scalar
+        (90th percentile of the |Δ_s| values across stations); the
+        per_station_values vector carries the **signed** Δ_s in the
+        same order as ``per_station_subset``. ts_report consumes the
+        signed list to show the station-level distribution.
     """
     if len(per_station_subset) < 2:
         logger.warning("MPI coherence cell %s: fewer than 2 stations, NaN", cell_name)
@@ -553,13 +682,16 @@ def _coherence_mpi_for_cell(
     # reuse it directly.
     D_per_station = np.array([s.D_long for s in per_station_subset], dtype=float)
 
-    # Per-station normalised gradient |Δm − Δo| / D_s.
+    # Per-station normalised gradient Δm − Δo) / D_s.
+    # SIGNED — matches IDL DTLight (DTLprog.pro lines 578, 585, 591):
+    # ``hlp = dynDEs[hi,ss] - dynDEs[lo,ss]`` without abs(); then
+    # ``calcPerc(hlp, 90.)`` is taken on the signed array.
     finite = (~np.isnan(obs_vals) & ~np.isnan(mod_vals)
               & ~np.isnan(D_per_station) & (D_per_station > 0))
     per_station_norm = np.full(len(per_station_subset), np.nan, dtype=float)
     if finite.any():
         per_station_norm[finite] = (
-            np.abs(mod_vals[finite] - obs_vals[finite]) / D_per_station[finite]
+            (mod_vals[finite] - obs_vals[finite]) / D_per_station[finite]
         )
 
     finite_norm = per_station_norm[~np.isnan(per_station_norm)]
@@ -570,7 +702,7 @@ def _coherence_mpi_for_cell(
         )
         return float("nan"), per_station_norm
 
-    p90 = percentile_90(finite_norm.tolist())
+    p90 = percentile_90([abs(v) for v in finite_norm.tolist()])
     return float(p90), per_station_norm
 
 

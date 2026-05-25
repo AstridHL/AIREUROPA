@@ -61,6 +61,20 @@ _DISC_FILL   = "#ececec"
 _DISC_EDGE   = "black"
 _PASS, _FAIL = "#188a3c", "#c62828"
 
+# Mixed-network palette — kept in sync with scatter.py / target.py / ts_report.py.
+_MTYPE_COLOURS = {
+    "fixed":      "#4f80c8",   # MQOR blue
+    "indicative": "#f0a830",   # MQOR gold
+}
+
+# 0-indexed positions of the three SI axes within _LABELS (see _LABELS for
+# the full ordering). Used to overlay per-type dots in mixed mode.
+_SI_AXIS_POSITIONS = {
+    14: "SI_B",
+    15: "SI_R",
+    16: "SI_sigma",
+}
+
 
 # ---------------------------------------------------------------------------
 # Indicator ordering (matches GMD paper Figs. 1, 6, 10, 12 captions).
@@ -95,7 +109,10 @@ def _coh(grid, contrast: str, cls: str) -> float:
         return float("nan")
 
 
-def _build_radii(agg: AggregateResult) -> list[float]:
+def _build_radii(
+    agg: AggregateResult,
+    agg_by_type: dict | None = None,
+) -> list[float]:
     """Pack the 19 indicator magnitudes in the order defined by _LABELS.
 
     Order: MQI_HD, MQI_YR, TI_B, TI_R, TI_σ,
@@ -104,6 +121,42 @@ def _build_radii(agg: AggregateResult) -> list[float]:
 
     All values returned non-negative (the radar uses magnitudes), with
     NaN replaced by 0.0 so the polygon still closes cleanly.
+
+    Statistic type per axis
+    -----------------------
+    The 16 non-SI axes all carry the **90th percentile** of a
+    per-station distribution:
+
+      - Axes 1–5 (MQI_HD, MQI_YR, TI_B, TI_R, TI_σ) read from the
+        explicitly named ``_p90`` fields on the aggregate.
+      - Axes 6–14 form the 3×3 **temporal-coherence MPI grid**:
+        three contrasts (Winter–Summer, WeekDays–WeekEnd, Day–Night)
+        × three station-type classes (Traffic, Industry, Background).
+        Each cell measures how well the model reproduces that
+        temporal contrast within that class. The cell scalar (read
+        from ``agg.MPI_coherence``) is the p90 across stations of
+        the class of the per-station normalised gradient
+        ``|Δ_mod − Δ_obs| / D_s`` (see
+        ``_coherence_mpi_for_cell``). The underlying per-station
+        distribution lives in ``agg.MPI_coherence_distributions``.
+      - Axes 18–19 (UT-UB, UB-RB) read from ``agg.MPI_UT_UB`` and
+        ``agg.MPI_UB_RB``. These are likewise the 90th percentile of
+        per-station gradient MPIs (see the matching
+        ``MPI_*_distribution`` fields on the aggregate).
+
+    The 3 SI axes (15, 16, 17) are the odd ones out. SI_B, SI_R and
+    SI_σ are network-level spatial statistics computed directly across
+    annual means — there is no per-station SI distribution to take a
+    percentile of, so these are scalars, not p90s.
+
+    Mixed-network handling for the 3 SI axes (positions 14, 15, 16,
+    zero-indexed):
+        When ``agg_by_type`` contains both 'fixed' and 'indicative',
+        the pooled ``agg.SI_*`` is NaN by design (see
+        ``_spatial_indicators``). The polygon vertex is then taken as
+        ``max(|per-type values|)`` — the MQOR-style worst-case reading
+        across measurement types. The caller draws twin coloured dots
+        on top of these vertices for full per-type visibility.
     """
     def safe(v) -> float:
         return float(v) if (v is not None and np.isfinite(v)) else 0.0
@@ -122,16 +175,60 @@ def _build_radii(agg: AggregateResult) -> list[float]:
     for contrast in ("seasonal", "week", "day"):
         for cls in ("traffic", "industry", "background"):
             radii.append(safe(_coh(grid, contrast, cls)))
-    # 15–17: spatial MPIs (SI_B grouped with SI_R, SI_σ).
+
+    # 15–17: SI vertices.
+    if _is_mixed(agg_by_type):
+        # Per-MQOR convention: pooled SI is NaN; use max(|per-type|)
+        # across types as the polygon vertex.
+        si_b_max = _max_abs_by_type(agg_by_type, "SI_B")
+        si_r_max = _max_abs_by_type(agg_by_type, "SI_R")
+        si_sigma_max = _max_abs_by_type(agg_by_type, "SI_sigma")
+        radii.extend([
+            safe(si_b_max),          # 15. SI_B
+            safe(si_r_max),          # 16. SI_R
+            safe(si_sigma_max),      # 17. SI_σ
+        ])
+    else:
+        radii.extend([
+            safe(abs(agg.SI_B)),     # 15. SI_B   (|SI_B|, signed → magnitude)
+            safe(agg.SI_R),          # 16. SI_R
+            safe(abs(agg.SI_sigma)), # 17. SI_σ   (|SI_σ|)
+        ])
+
     # 18–19: spatial gradients (UT-UB, UB-RB).
     radii.extend([
-        safe(abs(agg.SI_B)),         # 15. SI_B   (|SI_B|, signed → magnitude)
-        safe(agg.SI_R),              # 16. SI_R
-        safe(abs(agg.SI_sigma)),     # 17. SI_σ   (|SI_σ|)
         safe(agg.MPI_UT_UB),         # 18. UT-UB
         safe(agg.MPI_UB_RB),         # 19. UB-RB
     ])
     return radii
+
+
+def _max_abs_by_type(agg_by_type, attr: str) -> float:
+    """Return ``max(|agg_by_type[mtype].<attr>|)`` across mtypes present.
+
+    NaNs are skipped; returns NaN if no finite value found.
+    """
+    vals = []
+    for mtype in ("fixed", "indicative"):
+        agg_t = agg_by_type.get(mtype)
+        if agg_t is None:
+            continue
+        v = getattr(agg_t, attr, float("nan"))
+        if v is not None and np.isfinite(v):
+            vals.append(abs(float(v)))
+    return max(vals) if vals else float("nan")
+
+
+def _abs_by_type(agg_by_type, attr: str) -> dict[str, float]:
+    """Return ``{mtype → |agg_by_type[mtype].<attr>|}`` for each type present."""
+    out: dict[str, float] = {}
+    for mtype in ("fixed", "indicative"):
+        agg_t = agg_by_type.get(mtype)
+        if agg_t is None:
+            continue
+        v = getattr(agg_t, attr, float("nan"))
+        out[mtype] = abs(float(v)) if (v is not None and np.isfinite(v)) else float("nan")
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -164,6 +261,19 @@ def _fmt(v, decimals: int = 2) -> str:
     return f"{fv:.{decimals}f}"
 
 
+def _is_mixed(params_by_type) -> bool:
+    """Same convention as scatter / target: both 'fixed' and 'indicative'
+    keys must be present in the per-type dict to enable the MQOR-style
+    twin-value layout. Anything else (None, empty, single-key dict) keeps
+    the legacy single-row layout — radar polygon and side panel render
+    bit-identically to the previous release.
+    """
+    if not params_by_type:
+        return False
+    keys = set(params_by_type.keys())
+    return "fixed" in keys and "indicative" in keys
+
+
 def _draw_side_panel(
     fig,
     agg: AggregateResult,
@@ -172,11 +282,17 @@ def _draw_side_panel(
     uncertainty_def: str,
     params_short: UncertaintyParams,
     params_long: UncertaintyParams,
+    params_short_by_type=None,
+    params_long_by_type=None,
 ):
     """Right-hand legend column: MQI summary, N stations, parameters, footer.
 
     The radar covers both short- and long-term indicators on the same
     polygon, so the panel shows BOTH parameter sets — short and long.
+    In a mixed-network run, every uncertainty parameter that varies
+    between 'fixed' and 'indicative' is rendered as a twin value
+    ``"X, Y"`` in MQOR canonical order (fixed first, indicative
+    second) — see ``_is_mixed``.
     """
     x = 0.72
     text_kw = dict(transform=fig.transFigure, fontsize=10, va="top", ha="left")
@@ -184,6 +300,34 @@ def _draw_side_panel(
                    fontweight="bold")
     y = 0.96
     line = 0.030
+
+    # ---- Twin-value helpers ---------------------------------------------
+    # In a mixed run we pair up (fixed, indicative) for each aggregation
+    # so a single call site can format either a single value or both.
+    # The polygon itself is unaffected — only the panel text reflects
+    # the type split.
+    mixed_short = _is_mixed(params_short_by_type)
+    mixed_long  = _is_mixed(params_long_by_type)
+
+    if mixed_short:
+        short_pairs = [
+            ("fixed",      params_short_by_type["fixed"]),
+            ("indicative", params_short_by_type["indicative"]),
+        ]
+    else:
+        short_pairs = [(params_short.measurement_type or "fixed",
+                        params_short)]
+    if mixed_long:
+        long_pairs = [
+            ("fixed",      params_long_by_type["fixed"]),
+            ("indicative", params_long_by_type["indicative"]),
+        ]
+    else:
+        long_pairs = [(params_long.measurement_type or "fixed",
+                       params_long)]
+
+    def _vals(pairs, extract, dp=2, suffix=""):
+        return ", ".join(_fmt(extract(p), dp) + suffix for _m, p in pairs)
 
     # ---- MQI block (both terms, coloured by pass/fail) ----------------
     short_kw = {**text_kw, "color": _PASS if agg.MQO_short_pass else _FAIL}
@@ -201,30 +345,27 @@ def _draw_side_panel(
     fig.text(x, y, "Parameters",   **head_kw); y -= line * 1.05
     udef = uncertainty_def.lower()
     if udef == "cen":
-        rv_s, upc_s = _reference_value(params_short), _u_of_rv_pct(params_short)
-        rv_l, upc_l = _reference_value(params_long),  _u_of_rv_pct(params_long)
-        # short subscripts
-        fig.text(x, y, fr"α$_{{\rm short}}$ = {_fmt(params_short.alpha, 2)}",      **text_kw); y -= line
-        fig.text(x, y, fr"β$_{{\rm short}}$ = {_fmt(params_short.beta, 2)}",       **text_kw); y -= line
-        fig.text(x, y, fr"RV$_{{\rm short}}$ = {_fmt(rv_s, 0)}",                   **text_kw); y -= line
-        fig.text(x, y, fr"U$_{{\rm Or}}$(RV$_{{\rm short}}$) = {_fmt(upc_s, 0)}%", **text_kw); y -= line * 1.1
-        # long subscripts
-        fig.text(x, y, fr"α$_{{\rm long}}$ = {_fmt(params_long.alpha, 2)}",        **text_kw); y -= line
-        fig.text(x, y, fr"β$_{{\rm long}}$ = {_fmt(params_long.beta, 2)}",         **text_kw); y -= line
-        fig.text(x, y, fr"RV$_{{\rm long}}$ = {_fmt(rv_l, 0)}",                    **text_kw); y -= line
-        fig.text(x, y, fr"U$_{{\rm Or}}$(RV$_{{\rm long}}$) = {_fmt(upc_l, 0)}%",  **text_kw); y -= line
+        # α is the same across measurement types in the bundled CEN CSV,
+        # so it stays single even in mixed runs. β, RV, and U_Or vary.
+        fig.text(x, y, fr"α$_{{\rm short}}$ = {_fmt(params_short.alpha, 2)}",                            **text_kw); y -= line
+        fig.text(x, y, fr"β$_{{\rm short}}$ = {_vals(short_pairs, lambda p: p.beta, 2)}",                **text_kw); y -= line
+        fig.text(x, y, fr"RV$_{{\rm short}}$ = {_vals(short_pairs, _reference_value, 0)}",               **text_kw); y -= line
+        fig.text(x, y, fr"U$_{{\rm Or}}$(RV$_{{\rm short}}$) = {_vals(short_pairs, _u_of_rv_pct, 0, '%')}", **text_kw); y -= line * 1.1
+        fig.text(x, y, fr"α$_{{\rm long}}$ = {_fmt(params_long.alpha, 2)}",                              **text_kw); y -= line
+        fig.text(x, y, fr"β$_{{\rm long}}$ = {_vals(long_pairs, lambda p: p.beta, 2)}",                  **text_kw); y -= line
+        fig.text(x, y, fr"RV$_{{\rm long}}$ = {_vals(long_pairs, _reference_value, 0)}",                 **text_kw); y -= line
+        fig.text(x, y, fr"U$_{{\rm Or}}$(RV$_{{\rm long}}$) = {_vals(long_pairs, _u_of_rv_pct, 0, '%')}", **text_kw); y -= line
     else:
-        # AAQD: show β, LV, U_φ, U_Of(LV)/LV for both short and long.
-        lv_s, upc_s = _reference_value(params_short), _u_of_rv_pct(params_short)
-        lv_l, upc_l = _reference_value(params_long),  _u_of_rv_pct(params_long)
-        fig.text(x, y, fr"β$_{{\rm short}}$ = {_fmt(params_short.beta, 2)}",       **text_kw); y -= line
-        fig.text(x, y, fr"LV$_{{\rm short}}$ = {_fmt(lv_s, 0)}",                   **text_kw); y -= line
-        fig.text(x, y, fr"U$_φ$ = {_fmt(params_short.U_phi, 2)}",                  **text_kw); y -= line
-        fig.text(x, y, fr"U$_{{\rm Of}}$(LV)/LV = {_fmt(upc_s, 0)}%",              **text_kw); y -= line * 1.1
-        fig.text(x, y, fr"β$_{{\rm long}}$ = {_fmt(params_long.beta, 2)}",         **text_kw); y -= line
-        fig.text(x, y, fr"LV$_{{\rm long}}$ = {_fmt(lv_l, 0)}",                    **text_kw); y -= line
-        fig.text(x, y, fr"U$_φ$ = {_fmt(params_long.U_phi, 2)}",                   **text_kw); y -= line
-        fig.text(x, y, fr"U$_{{\rm Of}}$(LV)/LV = {_fmt(upc_l, 0)}%",              **text_kw); y -= line
+        # AAQD: LV is the legal limit (shared across types) but β, U_φ,
+        # and U_Of(LV)/LV all vary between fixed and indicative rows.
+        fig.text(x, y, fr"β$_{{\rm short}}$ = {_vals(short_pairs, lambda p: p.beta, 2)}",                **text_kw); y -= line
+        fig.text(x, y, fr"LV$_{{\rm short}}$ = {_fmt(_reference_value(params_short), 0)}",               **text_kw); y -= line
+        fig.text(x, y, fr"U$_φ$ = {_vals(short_pairs, lambda p: p.U_phi, 2)}",                           **text_kw); y -= line
+        fig.text(x, y, fr"U$_{{\rm Of}}$(LV)/LV = {_vals(short_pairs, _u_of_rv_pct, 0, '%')}",           **text_kw); y -= line * 1.1
+        fig.text(x, y, fr"β$_{{\rm long}}$ = {_vals(long_pairs, lambda p: p.beta, 2)}",                  **text_kw); y -= line
+        fig.text(x, y, fr"LV$_{{\rm long}}$ = {_fmt(_reference_value(params_long), 0)}",                 **text_kw); y -= line
+        fig.text(x, y, fr"U$_φ$ = {_vals(long_pairs, lambda p: p.U_phi, 2)}",                            **text_kw); y -= line
+        fig.text(x, y, fr"U$_{{\rm Of}}$(LV)/LV = {_vals(long_pairs, _u_of_rv_pct, 0, '%')}",            **text_kw); y -= line
     y -= line * 0.4
 
     # ---- Footer --------------------------------------------------------
@@ -245,6 +386,9 @@ def plot_radar(
     uncertainty_def: str,
     params_short: UncertaintyParams,
     params_long: UncertaintyParams,
+    params_short_by_type=None,
+    params_long_by_type=None,
+    agg_by_type: dict | None = None,
 ):
     """Render the 18-axis radar diagram (GMD 18 4231 2025 layout).
 
@@ -258,7 +402,36 @@ def plot_radar(
         All p90s, SI_*, MPI_UT_UB / MPI_UB_RB and the 3×3 coherence grid.
     params_short, params_long : UncertaintyParams
         Full short- and long-term uncertainty parameter rows. Both are
-        rendered in the side panel.
+        rendered in the side panel. In a mixed-network run these are
+        the *primary* (run-default) rows.
+    params_short_by_type, params_long_by_type : dict, optional
+        Per-measurement-type uncertainty params (see ``plot_scatter`` /
+        ``plot_target`` for the same convention). When both 'fixed' and
+        'indicative' keys are present, the side panel emits twin values
+        for every uncertainty parameter — e.g.
+        ``β_short = 2.20, 1.10``, ``U_Or(RV_short) = 25%, 50%``. In
+        single-type runs, pass ``None`` for both and the panel layout
+        is identical to the previous release.
+    agg_by_type : dict, optional
+        Per-measurement-type ``AggregateResult`` dicts (one per type
+        present). When both 'fixed' and 'indicative' keys are present,
+        the radar treats the run as mixed:
+
+        - Pooled ``agg.SI_*`` is NaN by design (see
+          ``_spatial_indicators``). The three SI axes (positions 15,
+          16, 17) draw their polygon vertex at ``max(|per-type SI|)``
+          — the MQOR-style worst-case across measurement types.
+        - On those three axes, two coloured dots overlay the polygon
+          vertex: blue for ``agg_by_type["fixed"].SI_*`` and gold for
+          ``agg_by_type["indicative"].SI_*``. The default blue dot
+          (drawn on the 16 non-SI axes) is suppressed on the SI axes.
+
+        The other 16 axes (MQIs, TIs, coherence grid, gradient MPIs)
+        continue to use the pooled value, which is methodologically
+        consistent: each station's MQI / TI is already normalised by
+        its own ``D``, so the p90 is the merged network-level view
+        regardless of mtype. Only SI requires per-type handling
+        because the SI denominator pools across stations.
     """
     # Defensive guard: legacy callers used to pass two scalar β values.
     if not (isinstance(params_short, UncertaintyParams)
@@ -270,7 +443,7 @@ def plot_radar(
             "params_short and params_long instead of their .beta values."
         )
 
-    radii = _build_radii(agg)
+    radii = _build_radii(agg, agg_by_type)
     n = len(_LABELS)
     angles = np.linspace(0, 2 * np.pi, n, endpoint=False)
     # Rotate so that MQI_HD sits at the top (12 o'clock), going clockwise
@@ -296,9 +469,35 @@ def plot_radar(
             color=_MQOR_BLUE, linewidth=1.6, zorder=3)
     ax.fill(angles_closed, radii_closed,
             color=_MQOR_BLUE, alpha=0.22, zorder=2)
-    # Dots at each indicator
-    ax.scatter(angles, radii, s=24, color=_MQOR_BLUE,
-               edgecolor=_MQOR_BLUE, zorder=4)
+
+    # ---- Dots at each indicator ---------------------------------------
+    mixed = _is_mixed(agg_by_type)
+    if mixed:
+        # Suppress the default blue dot on the SI axes (the per-type
+        # dots are drawn below instead) and keep the default dot on
+        # every other axis.
+        non_si_mask = np.array(
+            [i not in _SI_AXIS_POSITIONS for i in range(n)]
+        )
+        ax.scatter(angles[non_si_mask],
+                   np.asarray(radii)[non_si_mask],
+                   s=24, color=_MQOR_BLUE,
+                   edgecolor=_MQOR_BLUE, zorder=4)
+        # Per-type SI dots — one blue + one gold per SI axis (MQOR
+        # convention; matches the ts_report side-by-side dots).
+        for idx, attr in _SI_AXIS_POSITIONS.items():
+            per_type = _abs_by_type(agg_by_type, attr)
+            for mtype in ("fixed", "indicative"):
+                v = per_type.get(mtype, float("nan"))
+                if not np.isfinite(v):
+                    continue
+                ax.scatter([angles[idx]], [v],
+                           s=36, color=_MTYPE_COLOURS[mtype],
+                           edgecolor=_MTYPE_COLOURS[mtype],
+                           zorder=5)
+    else:
+        ax.scatter(angles, radii, s=24, color=_MQOR_BLUE,
+                   edgecolor=_MQOR_BLUE, zorder=4)
 
     # ---- Axis cosmetics ------------------------------------------------
     ax.set_xticks(angles)
@@ -316,7 +515,8 @@ def plot_radar(
 
     # ---- Side panel ---------------------------------------------------
     _draw_side_panel(fig, agg, pollutant, year, uncertainty_def,
-                     params_short, params_long)
+                     params_short, params_long,
+                     params_short_by_type, params_long_by_type)
 
     return fig
 
@@ -372,8 +572,15 @@ def _pl_coh(grid, contrast, cls):
         return float("nan")
 
 
-def _pl_build_radii(agg: AggregateResult) -> list[float]:
-    """Same ordering and quantities as the matplotlib _pl_build_radii."""
+def _pl_build_radii(
+    agg: AggregateResult,
+    agg_by_type: dict | None = None,
+) -> list[float]:
+    """Same ordering and quantities as the matplotlib _build_radii.
+
+    In mixed mode the three SI radii are replaced with
+    ``max(|per-type SI|)``; see _build_radii's docstring.
+    """
     def safe(v):
         return float(v) if (v is not None and np.isfinite(v)) else 0.0
     grid = agg.MPI_coherence
@@ -387,10 +594,20 @@ def _pl_build_radii(agg: AggregateResult) -> list[float]:
     for contrast in ("seasonal", "week", "day"):
         for cls in ("traffic", "industry", "background"):
             radii.append(safe(_pl_coh(grid, contrast, cls)))
+
+    if _is_mixed(agg_by_type):
+        radii.extend([
+            safe(_max_abs_by_type(agg_by_type, "SI_B")),
+            safe(_max_abs_by_type(agg_by_type, "SI_R")),
+            safe(_max_abs_by_type(agg_by_type, "SI_sigma")),
+        ])
+    else:
+        radii.extend([
+            safe(abs(agg.SI_B)),
+            safe(agg.SI_R),
+            safe(abs(agg.SI_sigma)),
+        ])
     radii.extend([
-        safe(abs(agg.SI_B)),
-        safe(agg.SI_R),
-        safe(abs(agg.SI_sigma)),
         safe(agg.MPI_UT_UB),
         safe(agg.MPI_UB_RB),
     ])
@@ -418,11 +635,21 @@ def plot_radar_plotly(
     uncertainty_def: str,
     params_short: UncertaintyParams,
     params_long: UncertaintyParams,
+    params_short_by_type=None,
+    params_long_by_type=None,
+    agg_by_type: dict | None = None,
 ):
-    """19-axis radar matching the matplotlib version one-to-one."""
+    """19-axis radar matching the matplotlib version one-to-one.
+
+    See ``plot_radar`` for ``params_short_by_type`` /
+    ``params_long_by_type`` and ``agg_by_type`` semantics. In short:
+    when both 'fixed' and 'indicative' keys are present in
+    ``agg_by_type``, the three SI vertices use ``max(|per-type|)`` and
+    each carries twin coloured dots (blue=fixed, gold=indicative).
+    """
     if go is None:
         raise RuntimeError("plotly is not installed")
-    radii = _pl_build_radii(agg)
+    radii = _pl_build_radii(agg, agg_by_type)
     labels = list(_PL_LABELS)
     n = len(labels)
 
@@ -472,15 +699,49 @@ def plot_radar_plotly(
         fillcolor="rgba(79, 128, 200, 0.22)",
         hoverinfo="skip", showlegend=False,
     ))
-    fig.add_trace(go.Scatterpolar(
-        r=radii, theta=angles_deg,
-        mode="markers",
-        marker=dict(color=_PL_MQOR_BLUE, size=5),
-        text=labels,
-        customdata=labels,
-        hovertemplate="<b>%{customdata}</b><br>value: %{r:.3f}<extra></extra>",
-        showlegend=False,
-    ))
+
+    mixed = _is_mixed(agg_by_type)
+    if mixed:
+        # Default blue dots on the 16 non-SI axes only.
+        non_si_idx = [i for i in range(n) if i not in _SI_AXIS_POSITIONS]
+        fig.add_trace(go.Scatterpolar(
+            r=[radii[i] for i in non_si_idx],
+            theta=[angles_deg[i] for i in non_si_idx],
+            mode="markers",
+            marker=dict(color=_PL_MQOR_BLUE, size=5),
+            text=[labels[i] for i in non_si_idx],
+            customdata=[labels[i] for i in non_si_idx],
+            hovertemplate="<b>%{customdata}</b><br>value: %{r:.3f}<extra></extra>",
+            showlegend=False,
+        ))
+        # Per-type SI dots — one blue + one gold per SI axis.
+        for idx, attr in _SI_AXIS_POSITIONS.items():
+            per_type = _abs_by_type(agg_by_type, attr)
+            for mtype in ("fixed", "indicative"):
+                v = per_type.get(mtype, float("nan"))
+                if not np.isfinite(v):
+                    continue
+                fig.add_trace(go.Scatterpolar(
+                    r=[v], theta=[angles_deg[idx]],
+                    mode="markers",
+                    marker=dict(color=_MTYPE_COLOURS[mtype], size=8,
+                                line=dict(color=_MTYPE_COLOURS[mtype], width=0)),
+                    text=[f"{labels[idx]} ({mtype})"],
+                    customdata=[f"{labels[idx]} ({mtype})"],
+                    hovertemplate=("<b>%{customdata}</b><br>"
+                                   "value: %{r:.3f}<extra></extra>"),
+                    showlegend=False,
+                ))
+    else:
+        fig.add_trace(go.Scatterpolar(
+            r=radii, theta=angles_deg,
+            mode="markers",
+            marker=dict(color=_PL_MQOR_BLUE, size=5),
+            text=labels,
+            customdata=labels,
+            hovertemplate="<b>%{customdata}</b><br>value: %{r:.3f}<extra></extra>",
+            showlegend=False,
+        ))
 
     # ---- Polar axes config ----------------------------------------------
     # Match matplotlib: clockwise, MQI_HD at top, indicator labels at each
@@ -519,7 +780,8 @@ def plot_radar_plotly(
     )
 
     _pl_add_side_panel(fig, agg, pollutant, year, uncertainty_def,
-                    params_short, params_long)
+                    params_short, params_long,
+                    params_short_by_type, params_long_by_type)
 
     # ---- Layout ---------------------------------------------------------
     # No top title — labels at the top of the radar serve that role,
@@ -540,12 +802,43 @@ def plot_radar_plotly(
 
 
 def _pl_add_side_panel(fig, agg, pollutant, year, uncertainty_def,
-                    params_short, params_long):
-    """Right-hand annotations — mirrors matplotlib _draw_side_panel."""
+                    params_short, params_long,
+                    params_short_by_type=None, params_long_by_type=None):
+    """Right-hand annotations — mirrors matplotlib _draw_side_panel.
+
+    Honours the same mixed-network convention: when both 'fixed' and
+    'indicative' rows are present in the per-type dicts, every
+    type-varying parameter is rendered as a twin value ``"X, Y"`` in
+    fixed-first, indicative-second order.
+    """
     short_pass = bool(agg.MQO_short_pass)
     long_pass  = bool(agg.MQO_long_pass)
     short_colour = _PL_PASS_GREEN if short_pass else _PL_FAIL_RED
     long_colour  = _PL_PASS_GREEN if long_pass  else _PL_FAIL_RED
+
+    # ---- Twin-value helpers --------------------------------------------
+    mixed_short = _is_mixed(params_short_by_type)
+    mixed_long  = _is_mixed(params_long_by_type)
+    if mixed_short:
+        short_pairs = [
+            ("fixed",      params_short_by_type["fixed"]),
+            ("indicative", params_short_by_type["indicative"]),
+        ]
+    else:
+        short_pairs = [(params_short.measurement_type or "fixed",
+                        params_short)]
+    if mixed_long:
+        long_pairs = [
+            ("fixed",      params_long_by_type["fixed"]),
+            ("indicative", params_long_by_type["indicative"]),
+        ]
+    else:
+        long_pairs = [(params_long.measurement_type or "fixed",
+                       params_long)]
+
+    def _vals(pairs, extract, dp=2, suffix=""):
+        return ", ".join(_pl_fmt(extract(p), dp) + suffix
+                         for _m, p in pairs)
 
     # Each entry is (text, font_size_hint, is_header).
     # Empty-string entries become vertical gaps in the layout.
@@ -569,30 +862,28 @@ def _pl_add_side_panel(fig, agg, pollutant, year, uncertainty_def,
     entries.append(("<b>Parameters</b>",     12, True))
     udef = uncertainty_def.lower()
     if udef == "cen":
-        rv_s, upc_s = float(params_short.RV), float(params_short.Urv) * 100.0
-        rv_l, upc_l = float(params_long.RV),  float(params_long.Urv)  * 100.0
+        # α stays single across measurement types (shared in CSV).
         entries += [
             (f"α<sub>short</sub> = {_pl_fmt(params_short.alpha)}", 11, False),
-            (f"β<sub>short</sub> = {_pl_fmt(params_short.beta)}",  11, False),
-            (f"RV<sub>short</sub> = {_pl_fmt(rv_s, 0)}",           11, False),
-            (f"U<sub>Or</sub>(RV<sub>short</sub>) = {_pl_fmt(upc_s, 0)}%", 11, False),
+            (f"β<sub>short</sub> = {_vals(short_pairs, lambda p: p.beta)}",  11, False),
+            (f"RV<sub>short</sub> = {_vals(short_pairs, lambda p: p.RV, 0)}", 11, False),
+            (f"U<sub>Or</sub>(RV<sub>short</sub>) = {_vals(short_pairs, lambda p: p.Urv * 100, 0, '%')}", 11, False),
             (f"α<sub>long</sub> = {_pl_fmt(params_long.alpha)}",   11, False),
-            (f"β<sub>long</sub> = {_pl_fmt(params_long.beta)}",    11, False),
-            (f"RV<sub>long</sub> = {_pl_fmt(rv_l, 0)}",            11, False),
-            (f"U<sub>Or</sub>(RV<sub>long</sub>) = {_pl_fmt(upc_l, 0)}%",  11, False),
+            (f"β<sub>long</sub> = {_vals(long_pairs, lambda p: p.beta)}",    11, False),
+            (f"RV<sub>long</sub> = {_vals(long_pairs, lambda p: p.RV, 0)}",  11, False),
+            (f"U<sub>Or</sub>(RV<sub>long</sub>) = {_vals(long_pairs, lambda p: p.Urv * 100, 0, '%')}",   11, False),
         ]
     else:
-        lv_s, upc_s = float(params_short.LV), float(params_short.U_Ofix_LV_rel) * 100.0
-        lv_l, upc_l = float(params_long.LV),  float(params_long.U_Ofix_LV_rel)  * 100.0
+        # AAQD: LV is the legal limit (shared); β, U_φ, U_Of(LV)/LV vary.
         entries += [
-            (f"β<sub>short</sub> = {_pl_fmt(params_short.beta)}",  11, False),
-            (f"LV<sub>short</sub> = {_pl_fmt(lv_s, 0)}",           11, False),
-            (f"U<sub>φ</sub> = {_pl_fmt(params_short.U_phi)}",     11, False),
-            (f"U<sub>Of</sub>(LV)/LV = {_pl_fmt(upc_s, 0)}%",      11, False),
-            (f"β<sub>long</sub> = {_pl_fmt(params_long.beta)}",    11, False),
-            (f"LV<sub>long</sub> = {_pl_fmt(lv_l, 0)}",            11, False),
-            (f"U<sub>φ</sub> = {_pl_fmt(params_long.U_phi)}",      11, False),
-            (f"U<sub>Of</sub>(LV)/LV = {_pl_fmt(upc_l, 0)}%",      11, False),
+            (f"β<sub>short</sub> = {_vals(short_pairs, lambda p: p.beta)}",  11, False),
+            (f"LV<sub>short</sub> = {_pl_fmt(params_short.LV, 0)}",          11, False),
+            (f"U<sub>φ</sub> = {_vals(short_pairs, lambda p: p.U_phi)}",     11, False),
+            (f"U<sub>Of</sub>(LV)/LV = {_vals(short_pairs, lambda p: p.U_Ofix_LV_rel * 100, 0, '%')}", 11, False),
+            (f"β<sub>long</sub> = {_vals(long_pairs, lambda p: p.beta)}",    11, False),
+            (f"LV<sub>long</sub> = {_pl_fmt(params_long.LV, 0)}",            11, False),
+            (f"U<sub>φ</sub> = {_vals(long_pairs, lambda p: p.U_phi)}",      11, False),
+            (f"U<sub>Of</sub>(LV)/LV = {_vals(long_pairs, lambda p: p.U_Ofix_LV_rel * 100, 0, '%')}",  11, False),
         ]
     entries.append(("", 1, False))    # gap
 

@@ -6,7 +6,7 @@ Single public entry point: ``run_assessment(config_path)``.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List
 
@@ -60,6 +60,19 @@ class Results:
     aggregate: AggregateResult
     params_short: uncertainty.UncertaintyParams
     params_long: uncertainty.UncertaintyParams
+    # --- Per-type extensions (default-empty so legacy callers building
+    # a Results object directly stay working) ---
+    # The run-level ``aggregate`` is the pooled view (all stations,
+    # regardless of measurement type, contributing to the same p90s).
+    # ``aggregate_by_type`` is the partitioned view (one AggregateResult
+    # per measurement type present in the kept-station population).
+    # ``params_short`` / ``params_long`` hold the run-default-type
+    # params for back-compat with callers that index a single value;
+    # ``params_short_by_type`` / ``params_long_by_type`` are the dicts
+    # that compute_per_station actually consumed.
+    aggregate_by_type: dict = field(default_factory=dict)
+    params_short_by_type: dict = field(default_factory=dict)
+    params_long_by_type: dict = field(default_factory=dict)
 
 
 # Sub-directory names for figure backends inside the run's outputs.dir.
@@ -122,6 +135,14 @@ def _write_per_station_csv(per_station, path: Path):
             "station": s.station,
             "station_type": s.station_type,
             "area_type": s.area_type,
+            # Per-station measurement type ('fixed' | 'indicative'). Placed
+            # immediately after area_type so downstream FAIRMODE consumers
+            # see all station-attribute columns clustered before the numeric
+            # indicator block (n_valid_* onward). Old all-fixed runs end up
+            # with a column full of 'fixed' — which is what they should
+            # have been emitting all along under the explicit MQOR
+            # convention.
+            "measurement_type": s.measurement_type,
             "n_valid_short": s.n_valid_short,
             "n_valid_long": s.n_valid_long,
             "mean_O": s.mean_O, "mean_M": s.mean_M,
@@ -154,6 +175,50 @@ def _write_summary_csv(agg: AggregateResult, run_id: str, path: Path):
         "MPI_UB_RB":     agg.MPI_UB_RB,     "MPI_UB_RB_pass": agg.MPI_UB_RB_pass,
         "MPI_UT_UB":     agg.MPI_UT_UB,     "MPI_UT_UB_pass": agg.MPI_UT_UB_pass,
     }]).to_csv(path, index=False, float_format="%.6g")
+
+
+def _write_summary_by_type_csv(
+    agg_by_type: "dict[str, AggregateResult]",
+    run_id: str,
+    path: Path,
+):
+    """Network-level scalars partitioned by measurement type.
+
+    Mirrors mqor's ``by_type`` slot in ``summarise_mqo_stats``. One row
+    per measurement type that appears in the kept-station population —
+    types absent from the run are not emitted, so a single-type run
+    produces a one-row file equivalent to the main summary.
+
+    Same column schema as ``_write_summary_csv`` plus a leading
+    ``measurement_type`` column so the file is self-describing when
+    sorted, merged, or pivoted downstream.
+    """
+    rows = []
+    # Stable order: fixed first, then indicative, then anything else
+    # alphabetically (defensive — only fixed/indicative are valid today).
+    type_order = sorted(
+        agg_by_type.keys(),
+        key=lambda t: (0 if t == "fixed" else 1 if t == "indicative" else 2, t),
+    )
+    for mtype in type_order:
+        agg = agg_by_type[mtype]
+        rows.append({
+            "run_id": run_id,
+            "measurement_type": mtype,
+            "n_stations": agg.n_stations,
+            "MQI_short_p90": agg.MQI_short_p90, "MQO_short_pass": agg.MQO_short_pass,
+            "MQI_long_p90":  agg.MQI_long_p90,  "MQO_long_pass":  agg.MQO_long_pass,
+            "TI_B_p90":      agg.TI_B_p90,      "TI_B_pass":      agg.TI_B_pass,
+            "TI_R_p90":      agg.TI_R_p90,      "TI_R_pass":      agg.TI_R_pass,
+            "TI_sigma_p90":  agg.TI_sigma_p90,  "TI_sigma_pass":  agg.TI_sigma_pass,
+            "SI_RMSE":       agg.SI_RMSE,       "SI_RMSE_pass":   agg.SI_RMSE_pass,
+            "SI_B":          agg.SI_B,          "SI_B_pass":      agg.SI_B_pass,
+            "SI_R":          agg.SI_R,          "SI_R_pass":      agg.SI_R_pass,
+            "SI_sigma":      agg.SI_sigma,      "SI_sigma_pass":  agg.SI_sigma_pass,
+            "MPI_UB_RB":     agg.MPI_UB_RB,     "MPI_UB_RB_pass": agg.MPI_UB_RB_pass,
+            "MPI_UT_UB":     agg.MPI_UT_UB,     "MPI_UT_UB_pass": agg.MPI_UT_UB_pass,
+        })
+    pd.DataFrame(rows).to_csv(path, index=False, float_format="%.6g")
 
 
 def _write_coherence_csv(agg: AggregateResult, path: Path):
@@ -245,6 +310,13 @@ def run_assessment(config_path: str | Path) -> Results:
 
     # Restrict.
     stations_kept = {c: stations[c] for c in kept_codes if c in stations}
+    # Fill in cfg.measurement_type for any station that left the
+    # MeasurementType column blank in startup.ini. After this call every
+    # surviving Station.measurement_type is either 'fixed' or
+    # 'indicative' — compute_per_station can dispatch unconditionally.
+    stations_kept = io_startup.apply_run_default_type(
+        stations_kept, cfg.measurement_type,
+    )
     obs_short = obs_short.reindex(columns=kept_codes)
     mod_short = mod_short.reindex(columns=kept_codes)
     obs_long = obs_long.reindex(index=kept_codes)
@@ -253,23 +325,54 @@ def run_assessment(config_path: str | Path) -> Results:
     mod_hourly_kept = mod_hourly.reindex(columns=kept_codes)
 
     # --- Uncertainty params ----------------------------------------------
-    params_short = uncertainty.load_uncertainty(
-        pollutant=cfg.pollutant, aggregation="short",
-        definition=cfg.uncertainty_def,
-        measurement_type=cfg.measurement_type,
-        override_csv=cfg.inputs.uncertainty,
-        resolution=cfg.resolution_short,
+    # Build per-type dicts ({'fixed': ..., 'indicative': ...}). Only the
+    # types actually present in the kept-station population are loaded —
+    # so all-fixed networks still hit the params CSV exactly twice (once
+    # short, once long), matching the legacy single-type behaviour.
+    types_present = sorted({st.measurement_type for st in stations_kept.values()})
+    if not types_present:
+        # Edge case: no stations survived. Fall back to the run default
+        # so the rest of the pipeline (which will produce empty p90s)
+        # at least has well-formed UncertaintyParams to thread through.
+        types_present = [cfg.measurement_type]
+
+    params_short_by_type: dict = {}
+    params_long_by_type: dict = {}
+    for mtype in types_present:
+        params_short_by_type[mtype] = uncertainty.load_uncertainty(
+            pollutant=cfg.pollutant, aggregation="short",
+            definition=cfg.uncertainty_def,
+            measurement_type=mtype,
+            override_csv=cfg.inputs.uncertainty,
+            resolution=cfg.resolution_short,
+        )
+        params_long_by_type[mtype] = uncertainty.load_uncertainty(
+            pollutant=cfg.pollutant, aggregation="long",
+            definition=cfg.uncertainty_def,
+            measurement_type=mtype,
+            override_csv=cfg.inputs.uncertainty,
+            resolution=cfg.resolution_long,
+        )
+        logger.info(
+            "Uncertainty: %s, type=%s, β_short=%.3f, β_long=%.3f",
+            cfg.uncertainty_def, mtype,
+            params_short_by_type[mtype].beta,
+            params_long_by_type[mtype].beta,
+        )
+
+    # Legacy single-value handles, pinned to cfg.measurement_type. These
+    # feed the pooled run-level aggregate(), the plots, and the legacy
+    # Results.params_short / Results.params_long fields. When the run
+    # default itself is not represented in the network (unusual but
+    # possible — e.g. user sets cfg.measurement_type='fixed' but every
+    # startup.ini row is tagged 'indicative'), we fall back to the
+    # first-present type so the plot title still shows real numbers.
+    _default_type = (
+        cfg.measurement_type if cfg.measurement_type in params_short_by_type
+        else types_present[0]
     )
-    params_long = uncertainty.load_uncertainty(
-        pollutant=cfg.pollutant, aggregation="long",
-        definition=cfg.uncertainty_def,
-        measurement_type=cfg.measurement_type,
-        override_csv=cfg.inputs.uncertainty,
-        resolution=cfg.resolution_long,
-    )
-    logger.info("Uncertainty: %s, type=%s, β_short=%.3f, β_long=%.3f",
-                cfg.uncertainty_def, cfg.measurement_type,
-                params_short.beta, params_long.beta)
+    params_short = params_short_by_type[_default_type]
+    params_long = params_long_by_type[_default_type]
 
     # --- Per-station indicators ------------------------------------------
     per_station = compute_per_station(
@@ -278,12 +381,21 @@ def run_assessment(config_path: str | Path) -> Results:
         obs_short=obs_short, mod_short=mod_short,
         obs_long=obs_long, mod_long=mod_long,
         stations=stations_kept,
-        params_short=params_short, params_long=params_long,
+        # Dict dispatch: each station picks its own row via
+        # Station.measurement_type. For all-fixed networks this dict has
+        # exactly one entry, so compute_per_station behaves identically
+        # to the legacy single-params path.
+        params_short=params_short_by_type,
+        params_long=params_long_by_type,
         is_short_hourly=is_short_hourly,
     )
     logger.info("Computed per-station indicators for %d stations", len(per_station))
 
     # --- Aggregate -------------------------------------------------------
+    # Pooled view: every station contributes to the same p90s, regardless
+    # of measurement_type. This is the legacy network-level summary and
+    # the one the plots key off — preserving bit-identity with the
+    # all-fixed baseline.
     agg = aggregate_indicators(per_station, params_long, is_short_hourly)
     logger.info(
         "MQI_short_p90=%.3f (%s), MQI_long_p90=%.3f (%s)",
@@ -291,11 +403,40 @@ def run_assessment(config_path: str | Path) -> Results:
         agg.MQI_long_p90, "PASS" if agg.MQO_long_pass else "FAIL",
     )
 
+    # Partitioned view: one AggregateResult per measurement type present
+    # in the network. The per-station MQI / TI values on each
+    # PerStationResult are already normalised by that station's own U(O)
+    # (compute_per_station did the dispatch), so we can just filter and
+    # re-aggregate. The SI denominator inside aggregate() uses the
+    # passed-in params_long — we route each type's own params_long here
+    # so the per-type SI numbers are computed consistently with that
+    # type's uncertainty curve.
+    agg_by_type: dict = {}
+    for mtype in types_present:
+        subset = [s for s in per_station if s.measurement_type == mtype]
+        if not subset:
+            continue
+        agg_by_type[mtype] = aggregate_indicators(
+            subset, params_long_by_type[mtype], is_short_hourly,
+        )
+        logger.info(
+            "By-type [%s]: n=%d, MQI_short_p90=%.3f, MQI_long_p90=%.3f",
+            mtype, agg_by_type[mtype].n_stations,
+            agg_by_type[mtype].MQI_short_p90,
+            agg_by_type[mtype].MQI_long_p90,
+        )
+
     # --- CSV outputs -----------------------------------------------------
     _write_per_station_csv(per_station,
                            out_dir / f"per_station_{cfg.run_id}.csv")
     _write_summary_csv(agg, cfg.run_id,
                        out_dir / f"summary_{cfg.run_id}.csv")
+    # Per-type summary: always written (even when only one type is
+    # present), so downstream scripts can rely on the file existing.
+    # For an all-fixed run this file has one row equivalent to the
+    # main summary.
+    _write_summary_by_type_csv(agg_by_type, cfg.run_id,
+                               out_dir / f"summary_by_type_{cfg.run_id}.csv")
     _write_coherence_csv(agg, out_dir / f"coherence_{cfg.run_id}.csv")
 
     # --- Figures ---------------------------------------------------------
@@ -303,35 +444,49 @@ def run_assessment(config_path: str | Path) -> Results:
     dpi = cfg.outputs.dpi
 
     fig = plot_radar(per_station, agg, cfg.pollutant, cfg.year,
-                     cfg.uncertainty_def, params_short, params_long)
+                     cfg.uncertainty_def, params_short, params_long,
+                     params_short_by_type=params_short_by_type,
+                     params_long_by_type=params_long_by_type,
+                     agg_by_type=agg_by_type)
     _save_fig(fig, out_dir, "radar", formats, dpi)
     if _PLOTLY_AVAILABLE:
         fig_plotly = plot_radar_plotly(per_station, agg, cfg.pollutant, cfg.year,
-                                       cfg.uncertainty_def, params_short, params_long)
+                                       cfg.uncertainty_def, params_short, params_long,
+                                       params_short_by_type=params_short_by_type,
+                                       params_long_by_type=params_long_by_type,
+                                       agg_by_type=agg_by_type)
         _save_fig_plotly(fig_plotly, out_dir, "radar", formats, dpi)
 
     fig = plot_target(per_station, agg, cfg.pollutant, cfg.year,
-                      cfg.uncertainty_def, params_short)
+                      cfg.uncertainty_def, params_short,
+                      params_short_by_type=params_short_by_type)
     _save_fig(fig, out_dir, "target", formats, dpi)
     if _PLOTLY_AVAILABLE:
         fig_plotly = plot_target_plotly(per_station, agg, cfg.pollutant, cfg.year,
-                                        cfg.uncertainty_def, params_short)
+                                        cfg.uncertainty_def, params_short,
+                                        params_short_by_type=params_short_by_type)
         _save_fig_plotly(fig_plotly, out_dir, "target", formats, dpi)
 
     fig = plot_ts_report(per_station, agg, cfg.pollutant, cfg.year,
-                         cfg.uncertainty_def)
+                         cfg.uncertainty_def,
+                         agg_by_type=agg_by_type)
     _save_fig(fig, out_dir, "ts_report", formats, dpi)
     if _PLOTLY_AVAILABLE:
         fig_plotly = plot_ts_report_plotly(per_station, agg, cfg.pollutant,
-                                           cfg.year, cfg.uncertainty_def)
+                                           cfg.year, cfg.uncertainty_def,
+                                           agg_by_type=agg_by_type)
         _save_fig_plotly(fig_plotly, out_dir, "ts_report", formats, dpi)
 
     fig = plot_scatter(per_station, agg, params_long, cfg.pollutant,
-                       cfg.year, cfg.uncertainty_def)
+                       cfg.year, cfg.uncertainty_def,
+                       params_long_by_type=params_long_by_type,
+                       agg_by_type=agg_by_type)
     _save_fig(fig, out_dir, "scatter", formats, dpi)
     if _PLOTLY_AVAILABLE:
         fig_plotly = plot_scatter_plotly(per_station, agg, params_long, cfg.pollutant,
-                                         cfg.year, cfg.uncertainty_def)
+                                         cfg.year, cfg.uncertainty_def,
+                                         params_long_by_type=params_long_by_type,
+                                         agg_by_type=agg_by_type)
         _save_fig_plotly(fig_plotly, out_dir, "scatter", formats, dpi)
 
     fig = plot_taylor(per_station, agg, cfg.pollutant, cfg.year)
@@ -385,4 +540,7 @@ def run_assessment(config_path: str | Path) -> Results:
         aggregate=agg,
         params_short=params_short,
         params_long=params_long,
+        aggregate_by_type=agg_by_type,
+        params_short_by_type=params_short_by_type,
+        params_long_by_type=params_long_by_type,
     )

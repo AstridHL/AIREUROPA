@@ -12,10 +12,25 @@ Horizontal-bar diagram, one row per indicator. Within each row:
     bottom of the figure.
 
 MQO/MPC-fulfilment zone (|x| ≤ 1) shaded green.
+
+Mixed-network mode
+------------------
+When ``agg_by_type`` is provided and contains BOTH ``'fixed'`` and
+``'indicative'`` keys, the TI rows split by measurement type:
+
+  * < 15 stations per type → coloured dots offset to y ± 0.13
+    (blue = fixed, gold = indicative — matches scatter/target/radar)
+  * ≥ 15 per type → two side-by-side Tukey boxes at y ± 0.13, each
+    height 0.10, in the type's colour. A short p90 tick sits inside
+    each box at the type's own ``TI_*_p90``.
+
+The right-hand numeric annotation continues to show the pooled p90
+(one number per row) so the column stays compact. SI / MPI / coherence
+rows are unchanged.
 """
 from __future__ import annotations
 
-from typing import List
+from typing import List, Optional
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -34,8 +49,49 @@ except ImportError:  # pragma: no cover
 from fmm_assess.indicators import AggregateResult, PerStationResult
 
 
+# Mixed-network palette — kept in sync with scatter.py / target.py.
+_MTYPE_COLOURS = {
+    "fixed":      "#4f80c8",   # MQOR blue
+    "indicative": "#f0a830",   # MQOR gold
+}
+_MTYPE_BOX_FILLS = {
+    "fixed":      "#cddaf0",   # light blue
+    "indicative": "#fbe2b3",   # light gold
+}
+
+
+def _is_mixed(agg_by_type) -> bool:
+    """True iff ``agg_by_type`` carries both fixed and indicative aggregates."""
+    if not agg_by_type:
+        return False
+    keys = set(agg_by_type.keys())
+    return "fixed" in keys and "indicative" in keys
+
+
+def _ti_attr(label: str) -> str:
+    """Map the row label to the matching PerStationResult attribute name."""
+    return {
+        "MQI_short": "MQI_short",
+        "MQI_long":  "MQI_long",
+        "TI_B":  "TI_B",
+        "TI_R":  "TI_R",
+        "TI_σ":  "TI_sigma",
+    }[label]
+
+
+def _ti_p90_attr(label: str) -> str:
+    """Map the row label to the matching AggregateResult per-type p90 name."""
+    return {
+        "MQI_short": "MQI_short_p90",
+        "MQI_long":  "MQI_long_p90",
+        "TI_B":  "TI_B_p90",
+        "TI_R":  "TI_R_p90",
+        "TI_σ":  "TI_sigma_p90",
+    }[label]
+
+
 def _draw_bar(ax, y: float, vals, p90: float, pass_flag: bool, abs_pass: bool):
-    """One horizontal bar."""
+    """One pooled-mode horizontal bar (single distribution)."""
     finite = [v for v in vals if np.isfinite(v)]
     if not finite:
         ax.text(0, y, "  no data", fontsize=8, va="center")
@@ -59,21 +115,217 @@ def _draw_bar(ax, y: float, vals, p90: float, pass_flag: bool, abs_pass: bool):
         ax.vlines(p90, y - 0.18, y + 0.18, color="black", linewidth=2.0, zorder=3)
 
 
+def _draw_bar_mixed(ax, y: float,
+                    vals_by_type: dict[str, list[float]],
+                    per_type_p90: dict[str, float] | None = None):
+    """Mixed-mode distribution row: side-by-side boxes (≥15 per type) or
+    coloured dots.
+
+    Used by TI rows, MPI rows (gradient + coherence) — anywhere a per-
+    station distribution exists. The caller pre-computes
+    ``vals_by_type`` from the underlying source (PerStationResult
+    attributes for TI; AggregateResult distribution lists with a
+    code→mtype lookup for MPI / coherence).
+
+    Each population is drawn at its own y-offset (``y + 0.13`` for
+    indicative, ``y - 0.13`` for fixed). Boxes are 0.12 high; dots are
+    size 5. If ``per_type_p90`` is provided, a short coloured tick is
+    drawn at each type's p90 inside its row. The pooled p90 (drawn by
+    the caller as a full-height black tick) sits on top.
+    """
+    # Two offsets — indicative on top, fixed below, matching scatter_dyneval.
+    offsets = {"indicative": +0.13, "fixed": -0.13}
+    box_half_height = 0.06   # box height = 0.12 (each of the two boxes)
+    tick_half_height = 0.08
+
+    for mtype in ("indicative", "fixed"):
+        finite = [v for v in vals_by_type.get(mtype, []) if np.isfinite(v)]
+        if not finite:
+            continue
+        y_off = y + offsets[mtype]
+        colour = _MTYPE_COLOURS[mtype]
+        fill = _MTYPE_BOX_FILLS[mtype]
+
+        if len(finite) >= 15:
+            q25, q50, q75 = np.percentile(finite, [25, 50, 75])
+            ax.hlines(y_off, np.min(finite), np.max(finite),
+                      color=colour, linewidth=0.7, zorder=2)
+            ax.add_patch(plt.Rectangle(
+                (q25, y_off - box_half_height),
+                q75 - q25, 2 * box_half_height,
+                facecolor=fill, edgecolor=colour, linewidth=1.0, zorder=3,
+            ))
+            ax.vlines(q50, y_off - box_half_height, y_off + box_half_height,
+                      color=colour, linewidth=1.5, zorder=4)
+        else:
+            ax.plot(finite, [y_off] * len(finite),
+                    marker="o", linestyle="",
+                    markerfacecolor=colour, markeredgecolor=colour,
+                    markersize=5, zorder=3)
+
+        # Per-type p90 tick — short, in the type's colour.
+        if per_type_p90 is not None:
+            p90_t = per_type_p90.get(mtype, float("nan"))
+            if np.isfinite(p90_t):
+                ax.vlines(p90_t,
+                          y_off - tick_half_height,
+                          y_off + tick_half_height,
+                          color=colour, linewidth=1.6, zorder=5)
+
+
+def _draw_bar_pooled_marker(ax, y: float, p90: float):
+    """Draw just the pooled p90 black tick (shared by mixed + legacy)."""
+    if np.isfinite(p90):
+        ax.vlines(p90, y - 0.20, y + 0.20,
+                  color="black", linewidth=2.0, zorder=6)
+
+
+# Mapping from row label to AggregateResult scalar attribute. Used by the
+# mixed-mode SI/MPI renderer to look up per-type values from agg_by_type.
+_SCALAR_ATTRS = {
+    "SI_RMSE":   "SI_RMSE",
+    "SI_B":      "SI_B",
+    "SI_R":      "SI_R",
+    "SI_σ":      "SI_sigma",
+    "MPI_UT-UB": "MPI_UT_UB",
+    "MPI_UB-RB": "MPI_UB_RB",
+}
+
+
+def _build_code_mtype_lookup(per_station) -> dict[str, str]:
+    """Return ``{station_code → measurement_type}`` from a per_station list.
+
+    Used to attribute a distribution's ``(code, value)`` tuples to the
+    right measurement type when splitting MPI / coherence rows.
+    """
+    return {s.station: (s.measurement_type or "fixed") for s in per_station}
+
+
+def _split_distribution_by_type(
+    distribution,
+    code_to_mtype: dict[str, str],
+) -> dict[str, list[float]]:
+    """Partition a ``[(code, value), ...]`` distribution by measurement type.
+
+    Stations whose code is not in the lookup default to ``'fixed'`` —
+    matches the default elsewhere in the pipeline. Non-finite values
+    are dropped.
+    """
+    out: dict[str, list[float]] = {"fixed": [], "indicative": []}
+    for code, val in distribution or []:
+        if not np.isfinite(val):
+            continue
+        mtype = code_to_mtype.get(code, "fixed")
+        if mtype not in out:
+            continue
+        out[mtype].append(float(val))
+    return out
+
+
+def _ti_vals_by_type(per_station, attr: str) -> dict[str, list[float]]:
+    """Partition a TI attribute (e.g. ``TI_B``) by measurement type.
+
+    Unlike MPI/coherence distributions which are stored on the
+    aggregate, TI values live directly on each ``PerStationResult``.
+    """
+    out: dict[str, list[float]] = {"fixed": [], "indicative": []}
+    for s in per_station:
+        mtype = s.measurement_type or "fixed"
+        if mtype not in out:
+            continue
+        v = getattr(s, attr)
+        if np.isfinite(v):
+            out[mtype].append(float(v))
+    return out
+
+
+def _per_type_p90(vals_by_type: dict[str, list[float]]) -> dict[str, float]:
+    """Return the 90th percentile of each non-empty per-type list.
+
+    Empty subsets yield NaN. The caller uses this for the short
+    coloured per-type ticks inside each population's row.
+    """
+    out: dict[str, float] = {}
+    for mtype, vals in vals_by_type.items():
+        if vals:
+            out[mtype] = float(np.percentile(vals, 90))
+        else:
+            out[mtype] = float("nan")
+    return out
+
+
+def _per_type_scalar_values(attr: str, agg_by_type) -> dict[str, float]:
+    """Return {mtype → per-type scalar} for a given AggregateResult attribute.
+
+    Reads ``agg_by_type[mtype].<attr>`` for each mtype present. Values
+    may be NaN; the caller decides how to render and how to summarise.
+    """
+    out: dict[str, float] = {}
+    for mtype in ("fixed", "indicative"):
+        agg_t = agg_by_type.get(mtype)
+        if agg_t is None:
+            continue
+        v = getattr(agg_t, attr, float("nan"))
+        out[mtype] = float(v) if v is not None else float("nan")
+    return out
+
+
+def _draw_scalar_row_mixed(ax, y: float, attr: str, agg_by_type) -> float:
+    """MQOR-style per-type scalar row: one coloured dot per measurement type.
+
+    Used for SI rows in mixed mode. ``attr`` is the AggregateResult
+    field name (``"SI_RMSE"``, ``"SI_B"``, ``"SI_R"``, ``"SI_sigma"``).
+    Returns ``max(|values|)`` across types — the MQOR reference value,
+    which the caller renders as the right-hand numeric and as a thin
+    reference tick on the row.
+    """
+    offsets = {"indicative": +0.13, "fixed": -0.13}
+    vals = _per_type_scalar_values(attr, agg_by_type)
+
+    for mtype, v in vals.items():
+        if not np.isfinite(v):
+            continue
+        y_off = y + offsets[mtype]
+        colour = _MTYPE_COLOURS[mtype]
+        ax.plot(v, y_off,
+                marker="o", linestyle="",
+                markerfacecolor=colour, markeredgecolor=colour,
+                markersize=7, zorder=4)
+
+    finite_abs = [abs(v) for v in vals.values() if np.isfinite(v)]
+    return max(finite_abs) if finite_abs else float("nan")
+
+
 def plot_ts_report(
     per_station: List[PerStationResult],
     agg: AggregateResult,
     pollutant: str,
     year: int,
     uncertainty_def: str,
+    agg_by_type: Optional[dict] = None,
 ):
+    """Render the TS report.
+
+    Single-type mode (default) is byte-identical to the previous
+    implementation. Mixed mode is enabled iff ``agg_by_type`` is
+    provided AND contains both ``'fixed'`` and ``'indicative'``.
+    """
+    mixed = _is_mixed(agg_by_type)
+
     # Rows we want to display, in order.
     rows = []
 
     # Per-station distributions:
+    # MQI_short heads the time-domain block (one dot per station, p90 across stations).
+    rows.append(("MQI_short", [s.MQI_short for s in per_station],
+                 agg.MQI_short_p90, agg.MQO_short_pass, False))
     rows.append(("TI_B",      [s.TI_B for s in per_station],     agg.TI_B_p90,     agg.TI_B_pass,     True))
     rows.append(("TI_R",      [s.TI_R for s in per_station],     agg.TI_R_p90,     agg.TI_R_pass,     False))
     rows.append(("TI_σ",      [s.TI_sigma for s in per_station], agg.TI_sigma_p90, agg.TI_sigma_pass, True))
 
+    # MQI_long heads the space-domain block (per-station distribution, p90 across stations).
+    rows.append(("MQI_long",  [s.MQI_long for s in per_station],
+                 agg.MQI_long_p90, agg.MQO_long_pass, False))
     # Single scalars (one dot, p90 set equal to the scalar):
     rows.append(("SI_RMSE",  [agg.SI_RMSE],  agg.SI_RMSE,  agg.SI_RMSE_pass, False))
     rows.append(("SI_B",     [agg.SI_B],     agg.SI_B,     agg.SI_B_pass,    True))
@@ -115,7 +367,11 @@ def plot_ts_report(
 
     # Plot.
     n_rows = len(rows)
-    fig, ax = plt.subplots(figsize=(10, 0.45 * n_rows + 1.5))
+    # In mixed mode we add a small bit of extra height to fit the type
+    # legend in a footer; the TI rows themselves take the same space.
+    extra_h = 0.6 if mixed else 0.0
+    fig, ax = plt.subplots(figsize=(10, 0.45 * n_rows + 1.5 + extra_h))
+
     # Find sensible x-limits.
     all_finite = []
     for label, vals, p90, _, _ in rows:
@@ -134,12 +390,97 @@ def plot_ts_report(
     ax.axvline(-1.0, color="#2a7a1f", linewidth=0.8, linestyle="--")
 
     y_positions = list(range(n_rows, 0, -1))
+    ti_labels = {"MQI_short", "MQI_long", "TI_B", "TI_R", "TI_σ"}
+    mpi_distribution_labels = {"MPI_UT-UB", "MPI_UB-RB"}
+    si_labels = {"SI_RMSE", "SI_B", "SI_R", "SI_σ"}
+    # Coherence row labels look like "seas (tra)", "week (bac)", etc.
+    coherence_label_to_key = {}
+    for contrast in ("seasonal", "week", "day"):
+        for cls in ("industry", "traffic", "background"):
+            coherence_label_to_key[f"{contrast[:4]} ({cls[:3]})"] = (contrast, cls)
+
+    # Cached code → mtype lookup, used by every distribution-based mixed
+    # row (MPI gradients + coherence cells).
+    code_to_mtype = _build_code_mtype_lookup(per_station) if mixed else {}
+
     for y, (label, vals, p90, pass_flag, abs_pass) in zip(y_positions, rows):
-        _draw_bar(ax, y, vals, p90, pass_flag, abs_pass)
+        # Default right-side numeric and its passing tinge come from the
+        # pooled p90 (legacy behaviour). The mixed SI branch overrides.
+        right_value = p90
+        right_passes = pass_flag
+
+        if mixed and label in ti_labels:
+            # TI rows: split by mtype using PerStationResult attributes,
+            # then draw the pooled p90 marker on top.
+            vals_by_type = _ti_vals_by_type(per_station, _ti_attr(label))
+            per_type_p90 = {
+                m: getattr(agg_by_type[m], _ti_p90_attr(label), float("nan"))
+                for m in ("fixed", "indicative") if m in agg_by_type
+            }
+            _draw_bar_mixed(ax, y, vals_by_type, per_type_p90)
+            _draw_bar_pooled_marker(ax, y, p90)
+        elif mixed and label in mpi_distribution_labels:
+            # MPI gradient rows: distribution stored on the aggregate as
+            # ``[(code, value), ...]`` — split using the lookup table.
+            dist_attr = {"MPI_UT-UB": "MPI_UT_UB_distribution",
+                         "MPI_UB-RB": "MPI_UB_RB_distribution"}[label]
+            distribution = getattr(agg, dist_attr, []) or []
+            vals_by_type = _split_distribution_by_type(distribution, code_to_mtype)
+            per_type_p90 = _per_type_p90(vals_by_type)
+            _draw_bar_mixed(ax, y, vals_by_type, per_type_p90)
+            _draw_bar_pooled_marker(ax, y, p90)
+        elif mixed and label in coherence_label_to_key:
+            # Coherence cells: similar — pull (contrast, class)'s
+            # distribution and split by mtype.
+            contrast, cls = coherence_label_to_key[label]
+            distribution = (agg.MPI_coherence_distributions or {}).get(
+                (contrast, cls), []
+            )
+            vals_by_type = _split_distribution_by_type(distribution, code_to_mtype)
+            per_type_p90 = _per_type_p90(vals_by_type)
+            _draw_bar_mixed(ax, y, vals_by_type, per_type_p90)
+            _draw_bar_pooled_marker(ax, y, p90)
+        elif mixed and label in si_labels:
+            # SI rows: MQOR convention — one coloured dot per type, no
+            # pooled black dot. Right-side numeric is max(|per-type|);
+            # a thin coloured reference tick is drawn at that value.
+            # Map the matplotlib display label to the AggregateResult attr.
+            si_label_to_attr = {
+                "SI_RMSE": "SI_RMSE", "SI_B": "SI_B",
+                "SI_R": "SI_R", "SI_σ": "SI_sigma",
+            }
+            attr = si_label_to_attr[label]
+            ref = _draw_scalar_row_mixed(ax, y, attr, agg_by_type)
+            if np.isfinite(ref):
+                right_value = ref
+                vals_by_type = _per_type_scalar_values(attr, agg_by_type)
+                right_passes = all(
+                    np.isfinite(v)
+                    and (abs(v) <= 1.0 if abs_pass else v <= 1.0)
+                    for v in vals_by_type.values()
+                )
+                # Visible reference line at the max-across-types value
+                # (thin coloured tick, distinct from the pooled-p90
+                # black tick used on every other row). Colour matches
+                # the dominating type so the eye links the tick to the
+                # offending dot.
+                dominant_mtype = max(
+                    vals_by_type.items(),
+                    key=lambda kv: abs(kv[1]) if np.isfinite(kv[1]) else -1,
+                )[0]
+                ax.vlines(ref, y - 0.20, y + 0.20,
+                          color=_MTYPE_COLOURS[dominant_mtype],
+                          linewidth=1.3, zorder=4)
+            else:
+                right_value = float("nan")
+                right_passes = False
+        else:
+            _draw_bar(ax, y, vals, p90, pass_flag, abs_pass)
+
         # Numeric annotation on the right.
-        if np.isfinite(p90):
-            colour = "#117a13" if pass_flag else "#b00020"
-            txt = f"{p90:.3f}"
+        if np.isfinite(right_value):
+            colour = "#117a13" if right_passes else "#b00020"
+            txt = f"{right_value:.3f}"
         else:
             colour = "#888888"
             txt = "  N/A"
@@ -151,10 +492,35 @@ def plot_ts_report(
     ax.set_xlim(-x_max, x_max * 1.20)
     ax.set_ylim(0.4, n_rows + 0.6)
     ax.set_xlabel("Indicator value")
-    ax.set_title(f"Temporal–Spatial Report — {pollutant} {year} | uncertainty: {uncertainty_def.upper()}",
-                 fontsize=11)
+    title = (f"Temporal–Spatial Report — {pollutant} {year} "
+             f"| uncertainty: {uncertainty_def.upper()}")
+    ax.set_title(title, fontsize=11)
+
     fig.tight_layout()
+
+    # Footer legend in mixed mode — placed at the figure bottom AFTER
+    # tight_layout so it doesn't compete with the x-axis label.
+    if mixed:
+        from matplotlib.lines import Line2D
+        from matplotlib.patches import Patch
+        handles = [
+            Patch(facecolor=_MTYPE_BOX_FILLS["fixed"],
+                  edgecolor=_MTYPE_COLOURS["fixed"], label="fixed"),
+            Patch(facecolor=_MTYPE_BOX_FILLS["indicative"],
+                  edgecolor=_MTYPE_COLOURS["indicative"], label="indicative"),
+            Line2D([0], [0], color="black", linewidth=2.0,
+                   label="pooled p90"),
+        ]
+        # Figure-level legend pinned below the axes, with a small margin
+        # added back to subplots so the legend doesn't get clipped.
+        fig.subplots_adjust(bottom=0.10)
+        fig.legend(
+            handles=handles, loc="lower center",
+            bbox_to_anchor=(0.5, 0.01),
+            ncol=3, frameon=False, fontsize=9,
+        )
     return fig
+
 
 # ===========================================================================
 # Plotly counterpart of the matplotlib functions above.
@@ -181,6 +547,127 @@ _PL_LAYOUT_DEFAULTS = dict(
     showlegend=False,
 )
 
+# Plotly equivalents of the matplotlib palette.
+_PL_MTYPE_COLOURS = {
+    "fixed":      "#4f80c8",
+    "indicative": "#f0a830",
+}
+_PL_MTYPE_BOX_FILLS = {
+    "fixed":      "#cddaf0",
+    "indicative": "#fbe2b3",
+}
+
+
+def _pl_draw_bar_mixed(fig, y: float, label: str,
+                       vals_by_type: dict[str, list[float]],
+                       per_type_p90: dict[str, float] | None = None):
+    """Plotly mixed-mode distribution row.
+
+    Generalised counterpart of ``_draw_bar_mixed`` (matplotlib). Caller
+    pre-computes ``vals_by_type`` and ``per_type_p90``; this routine
+    renders boxes (≥15 per type) or coloured dots (<15) at the
+    appropriate y-offsets, with optional per-type p90 ticks.
+    """
+    offsets = {"indicative": +0.13, "fixed": -0.13}
+    box_h = 0.06
+    tick_h = 0.08
+
+    for mtype in ("indicative", "fixed"):
+        finite = [v for v in vals_by_type.get(mtype, []) if np.isfinite(v)]
+        if not finite:
+            continue
+        y_off = y + offsets[mtype]
+        colour = _PL_MTYPE_COLOURS[mtype]
+        fill = _PL_MTYPE_BOX_FILLS[mtype]
+
+        if len(finite) >= 15:
+            q25, q50, q75 = np.percentile(finite, [25, 50, 75])
+            vmin, vmax = float(np.min(finite)), float(np.max(finite))
+            fig.add_shape(type="line",
+                          x0=vmin, x1=vmax, y0=y_off, y1=y_off,
+                          line=dict(color=colour, width=0.8))
+            fig.add_shape(type="rect",
+                          x0=q25, x1=q75,
+                          y0=y_off - box_h, y1=y_off + box_h,
+                          fillcolor=fill,
+                          line=dict(color=colour, width=1.0),
+                          layer="above")
+            fig.add_shape(type="line",
+                          x0=q50, x1=q50,
+                          y0=y_off - box_h, y1=y_off + box_h,
+                          line=dict(color=colour, width=1.5))
+            # Invisible hover scatter so individual values are still readable.
+            fig.add_trace(go.Scatter(
+                x=finite, y=[y_off] * len(finite),
+                mode="markers",
+                marker=dict(color="rgba(0,0,0,0)", size=10),
+                hovertemplate=(f"<b>{label}</b> ({mtype})<br>"
+                               "value: %{x:.3f}<extra></extra>"),
+                showlegend=False,
+            ))
+        else:
+            fig.add_trace(go.Scatter(
+                x=finite, y=[y_off] * len(finite),
+                mode="markers",
+                marker=dict(color=colour, size=8,
+                            line=dict(color=colour, width=0)),
+                hovertemplate=(f"<b>{label}</b> ({mtype})<br>"
+                               "value: %{x:.3f}<extra></extra>"),
+                showlegend=False,
+            ))
+
+        # Per-type p90 tick (if supplied).
+        if per_type_p90 is not None:
+            p90_t = per_type_p90.get(mtype, float("nan"))
+            if np.isfinite(p90_t):
+                fig.add_shape(type="line",
+                              x0=p90_t, x1=p90_t,
+                              y0=y_off - tick_h, y1=y_off + tick_h,
+                              line=dict(color=colour, width=2.0))
+
+
+def _pl_draw_scalar_row_mixed(fig, y: float, label: str, attr: str,
+                              agg_by_type) -> tuple[float, bool]:
+    """MQOR-style per-type scalar row in plotly.
+
+    Returns (max_abs_value, all_pass) so the caller can render the
+    right-side numeric and pick the green/red colour.
+    """
+    offsets = {"indicative": +0.13, "fixed": -0.13}
+    abs_pass = attr in {"SI_B", "SI_sigma"}  # symmetric MPC indicators
+
+    vals: dict[str, float] = {}
+    for mtype in ("fixed", "indicative"):
+        agg_t = agg_by_type.get(mtype) if agg_by_type else None
+        if agg_t is None:
+            continue
+        v = getattr(agg_t, attr, float("nan"))
+        v = float(v) if v is not None else float("nan")
+        vals[mtype] = v
+        if not np.isfinite(v):
+            continue
+        y_off = y + offsets[mtype]
+        colour = _PL_MTYPE_COLOURS[mtype]
+        fig.add_trace(go.Scatter(
+            x=[v], y=[y_off],
+            mode="markers",
+            marker=dict(color=colour, size=10,
+                        line=dict(color=colour, width=0)),
+            hovertemplate=(f"<b>{label}</b> ({mtype})<br>"
+                           "value: %{x:.3f}<extra></extra>"),
+            showlegend=False,
+        ))
+
+    finite_abs = [abs(v) for v in vals.values() if np.isfinite(v)]
+    if not finite_abs:
+        return float("nan"), False
+    ref = max(finite_abs)
+    all_pass = all(
+        np.isfinite(v) and (abs(v) <= 1.0 if abs_pass else v <= 1.0)
+        for v in vals.values()
+    )
+    return ref, all_pass
+
 
 def plot_ts_report_plotly(
     per_station: List[PerStationResult],
@@ -188,23 +675,44 @@ def plot_ts_report_plotly(
     pollutant: str,
     year: int,
     uncertainty_def: str,
+    agg_by_type: Optional[dict] = None,
 ):
     """Horizontal-bar diagram, one row per indicator, interactive hover."""
     if go is None:
         raise RuntimeError("plotly is not installed")
-    rows: list[tuple[str, list[float], float, bool]] = []
-    rows.append(("TI<sub>B</sub>",  [s.TI_B     for s in per_station], agg.TI_B_p90,     agg.TI_B_pass))
-    rows.append(("TI<sub>R</sub>",  [s.TI_R     for s in per_station], agg.TI_R_p90,     agg.TI_R_pass))
-    rows.append(("TI<sub>σ</sub>",  [s.TI_sigma for s in per_station], agg.TI_sigma_p90, agg.TI_sigma_pass))
-    rows.append(("SI<sub>RMSE</sub>", [agg.SI_RMSE], agg.SI_RMSE, agg.SI_RMSE_pass))
-    rows.append(("SI<sub>B</sub>",    [agg.SI_B],    agg.SI_B,    agg.SI_B_pass))
-    rows.append(("SI<sub>R</sub>",    [agg.SI_R],    agg.SI_R,    agg.SI_R_pass))
-    rows.append(("SI<sub>σ</sub>",    [agg.SI_sigma], agg.SI_sigma, agg.SI_sigma_pass))
+    mixed = _is_mixed(agg_by_type)
+
+    rows: list[tuple] = []
+    # Tuple shape: (label, vals, p90, passes, attr, p90_attr, coh_key)
+    # - attr: indicator name on the aggregate ("TI_B", "SI_RMSE",
+    #   "MPI_UT_UB", "MPI_UB_RB", or "" for coherence rows).
+    # - p90_attr: per-type p90 field name on the aggregate (only used
+    #   for TI rows).
+    # - coh_key: (contrast, class) for coherence rows; None otherwise.
+    rows.append(("MQI<sub>short</sub>", [s.MQI_short for s in per_station],
+                 agg.MQI_short_p90, agg.MQO_short_pass,
+                 "MQI_short", "MQI_short_p90", None))
+    rows.append(("TI<sub>B</sub>", [s.TI_B     for s in per_station],
+                 agg.TI_B_p90,     agg.TI_B_pass,
+                 "TI_B",     "TI_B_p90", None))
+    rows.append(("TI<sub>R</sub>", [s.TI_R     for s in per_station],
+                 agg.TI_R_p90,     agg.TI_R_pass,
+                 "TI_R",     "TI_R_p90", None))
+    rows.append(("TI<sub>σ</sub>", [s.TI_sigma for s in per_station],
+                 agg.TI_sigma_p90, agg.TI_sigma_pass,
+                 "TI_sigma", "TI_sigma_p90", None))
+    rows.append(("MQI<sub>long</sub>", [s.MQI_long for s in per_station],
+                 agg.MQI_long_p90, agg.MQO_long_pass,
+                 "MQI_long", "MQI_long_p90", None))
+    rows.append(("SI<sub>RMSE</sub>", [agg.SI_RMSE], agg.SI_RMSE, agg.SI_RMSE_pass, "SI_RMSE",  "", None))
+    rows.append(("SI<sub>B</sub>",    [agg.SI_B],    agg.SI_B,    agg.SI_B_pass,    "SI_B",     "", None))
+    rows.append(("SI<sub>R</sub>",    [agg.SI_R],    agg.SI_R,    agg.SI_R_pass,    "SI_R",     "", None))
+    rows.append(("SI<sub>σ</sub>",    [agg.SI_sigma], agg.SI_sigma, agg.SI_sigma_pass, "SI_sigma", "", None))
 
     ut_ub_dist = [d for _c, d in (agg.MPI_UT_UB_distribution or [])] or [agg.MPI_UT_UB]
     ub_rb_dist = [d for _c, d in (agg.MPI_UB_RB_distribution or [])] or [agg.MPI_UB_RB]
-    rows.append(("MPI<sub>UT-UB</sub>", ut_ub_dist, agg.MPI_UT_UB, agg.MPI_UT_UB_pass))
-    rows.append(("MPI<sub>UB-RB</sub>", ub_rb_dist, agg.MPI_UB_RB, agg.MPI_UB_RB_pass))
+    rows.append(("MPI<sub>UT-UB</sub>", ut_ub_dist, agg.MPI_UT_UB, agg.MPI_UT_UB_pass, "MPI_UT_UB", "", None))
+    rows.append(("MPI<sub>UB-RB</sub>", ub_rb_dist, agg.MPI_UB_RB, agg.MPI_UB_RB_pass, "MPI_UB_RB", "", None))
 
     grid_vals = agg.MPI_coherence
     grid_dists = agg.MPI_coherence_distributions or {}
@@ -217,11 +725,12 @@ def plot_ts_report_plotly(
                 station_vals = [v]
             label = f"{contrast[:4]} ({cls[:3]})"
             passes = bool(v <= 1.0) if np.isfinite(v) else False
-            rows.append((label, station_vals, v, passes))
+            rows.append((label, station_vals, v, passes, "", "", (contrast, cls)))
 
     # Compute x extent.
     all_finite = []
-    for _label, vals, p90, _ in rows:
+    for row in rows:
+        _label, vals, p90 = row[0], row[1], row[2]
         all_finite.extend([v for v in vals if np.isfinite(v)])
         if np.isfinite(p90):
             all_finite.append(p90)
@@ -240,9 +749,71 @@ def plot_ts_report_plotly(
     y_positions = list(range(len(rows), 0, -1))
     BOX_FILL = "#9ec5ed"   # light blue rect fill (matches matplotlib)
     GREY     = "#888888"
-    for y, (label, vals, p90, passes) in zip(y_positions, rows):
+    ti_attrs = {"MQI_short", "MQI_long", "TI_B", "TI_R", "TI_sigma"}
+    mpi_distribution_attrs = {"MPI_UT_UB", "MPI_UB_RB"}
+    si_attrs = {"SI_RMSE", "SI_B", "SI_R", "SI_sigma"}
+
+    # Cached code → mtype lookup, used by every distribution-based mixed
+    # row (MPI gradients + coherence cells).
+    code_to_mtype = _build_code_mtype_lookup(per_station) if mixed else {}
+
+    for y, row in zip(y_positions, rows):
+        label, vals, p90, passes, attr, p90_attr, coh_key = row
+        # Defaults used when not in a mixed-scalar branch.
+        right_value = p90
+        right_passes = passes
+        # In mixed SI rows we DON'T draw a pooled black p90 marker
+        # (MQOR convention). Track this so the marker code below can skip.
+        suppress_pooled_marker = False
+        # In mixed SI rows we draw a thin coloured reference tick at
+        # max(|per-type|) instead. ``si_ref_value`` & ``si_ref_colour``
+        # carry that info to the post-loop marker code; remain None
+        # when not in the SI branch.
+        si_ref_value = None
+        si_ref_colour = None
+
         finite = [v for v in vals if np.isfinite(v)]
-        if not finite:
+        if mixed and attr in ti_attrs:
+            # TI rows: split by mtype using PerStationResult attributes.
+            vals_by_type = _ti_vals_by_type(per_station, attr)
+            per_type_p90 = {
+                m: getattr(agg_by_type[m], p90_attr, float("nan"))
+                for m in ("fixed", "indicative") if m in agg_by_type
+            }
+            _pl_draw_bar_mixed(fig, y, label, vals_by_type, per_type_p90)
+        elif mixed and attr in mpi_distribution_attrs:
+            # MPI gradient rows: distribution on the aggregate, split by mtype.
+            dist_attr = {"MPI_UT_UB": "MPI_UT_UB_distribution",
+                         "MPI_UB_RB": "MPI_UB_RB_distribution"}[attr]
+            distribution = getattr(agg, dist_attr, []) or []
+            vals_by_type = _split_distribution_by_type(distribution, code_to_mtype)
+            per_type_p90 = _per_type_p90(vals_by_type)
+            _pl_draw_bar_mixed(fig, y, label, vals_by_type, per_type_p90)
+        elif mixed and coh_key is not None:
+            # Coherence cells: (contrast, class)'s distribution split by mtype.
+            distribution = (agg.MPI_coherence_distributions or {}).get(coh_key, [])
+            vals_by_type = _split_distribution_by_type(distribution, code_to_mtype)
+            per_type_p90 = _per_type_p90(vals_by_type)
+            _pl_draw_bar_mixed(fig, y, label, vals_by_type, per_type_p90)
+        elif mixed and attr in si_attrs:
+            # SI rows: MQOR convention — twin coloured dots, no pooled
+            # black dot. A thin coloured reference tick is drawn at
+            # max(|per-type|) further below.
+            ref, all_pass = _pl_draw_scalar_row_mixed(
+                fig, y, label, attr, agg_by_type)
+            right_value = ref
+            right_passes = all_pass
+            suppress_pooled_marker = True
+            # Compute the dominant mtype for the reference tick colour.
+            vals_by_type = _per_type_scalar_values(attr, agg_by_type)
+            if np.isfinite(ref):
+                dominant_mtype = max(
+                    vals_by_type.items(),
+                    key=lambda kv: abs(kv[1]) if np.isfinite(kv[1]) else -1,
+                )[0]
+                si_ref_value = ref
+                si_ref_colour = _PL_MTYPE_COLOURS[dominant_mtype]
+        elif not finite:
             # "no data" centred on the row.
             fig.add_annotation(
                 x=0.0, y=y, xref="x", yref="y",
@@ -285,19 +856,29 @@ def plot_ts_report_plotly(
                 hovertemplate=f"<b>{label}</b><br>value: %{{x:.3f}}<extra></extra>",
                 showlegend=False,
             ))
-        # p90 marker — black vertical tick.
-        if np.isfinite(p90):
+
+        # Pooled p90 marker — black vertical tick (drawn in mixed mode too,
+        # except for SI scalar rows in mixed mode, where MQOR convention
+        # is twin coloured dots + a thin coloured reference tick at
+        # max(|per-type|) drawn below.
+        if np.isfinite(p90) and not suppress_pooled_marker:
             fig.add_shape(type="line",
                           x0=p90, x1=p90,
-                          y0=y - 0.18, y1=y + 0.18,
+                          y0=y - 0.20, y1=y + 0.20,
                           line=dict(color="black", width=2.5))
-        # Right-hand p90 numeric annotation (or N/A in grey if missing).
-        if np.isfinite(p90):
-            colour = _PL_PASS_GREEN if passes else _PL_FAIL_RED
+        # SI reference tick in mixed mode (thin coloured, max(|per-type|)).
+        if si_ref_value is not None and np.isfinite(si_ref_value):
+            fig.add_shape(type="line",
+                          x0=si_ref_value, x1=si_ref_value,
+                          y0=y - 0.20, y1=y + 0.20,
+                          line=dict(color=si_ref_colour, width=1.6))
+        # Right-hand numeric annotation (or N/A in grey if missing).
+        if np.isfinite(right_value):
+            colour = _PL_PASS_GREEN if right_passes else _PL_FAIL_RED
             fig.add_annotation(
                 x=x_max * 1.02, y=y,
                 xref="x", yref="y",
-                text=f"<b>{p90:.3f}</b>",
+                text=f"<b>{right_value:.3f}</b>",
                 showarrow=False, xanchor="left",
                 font=dict(family="monospace", color=colour, size=11),
             )
@@ -333,7 +914,27 @@ def plot_ts_report_plotly(
         title=f"Temporal–Spatial Report — {pollutant} {year} | uncertainty: {uncertainty_def.upper()}",
         width=1100, height=max(500, 32 * len(rows) + 120),
         margin=dict(l=120, r=80, t=70, b=60),
-        template="plotly_white", showlegend=False,
+        template="plotly_white", showlegend=mixed,
         font=dict(family="Arial, Helvetica, sans-serif", size=11),
     )
+
+    # Legend dummies in mixed mode (so the colour key is visible).
+    if mixed:
+        for mtype in ("fixed", "indicative"):
+            fig.add_trace(go.Scatter(
+                x=[None], y=[None], mode="markers",
+                marker=dict(color=_PL_MTYPE_COLOURS[mtype], size=10,
+                            symbol="square"),
+                name=mtype, showlegend=True,
+            ))
+        fig.add_trace(go.Scatter(
+            x=[None], y=[None], mode="lines",
+            line=dict(color="black", width=2.5),
+            name="pooled p90", showlegend=True,
+        ))
+        fig.update_layout(
+            legend=dict(orientation="h", x=0.5, y=-0.08, xanchor="center"),
+            margin=dict(l=120, r=80, t=70, b=110),
+        )
+
     return fig

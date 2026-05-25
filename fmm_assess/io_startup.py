@@ -14,12 +14,18 @@ Format (Tech Spec §4.1):
     ...
 
     [MONITORING]
-    Station Code;Station Name;Station abbreviation;Altitude;Lon;Lat;GMTLag;Region;Station Type;Area Type;Siting;listOfvariables
-    803620;MODENA_XX_SETTEMBRE;MXXS;30;10.9292;44.6431;GMT+1;EMR;background;urban;plane;NO2*NOx*O3*PM10*;
+    Station Code;Station Name;Station abbreviation;Altitude;Lon;Lat;GMTLag;Region;Station Type;Area Type;Siting;listOfvariables[;MeasurementType]
+    803620;MODENA_XX_SETTEMBRE;MXXS;30;10.9292;44.6431;GMT+1;EMR;background;urban;plane;NO2*NOx*O3*PM10*;fixed
     ...
 
 The semicolon is the field separator. listOfvariables is *-separated.
 Lines beginning with `;` are treated as comments.
+
+The optional 13th column ``MeasurementType`` is ``fixed`` or
+``indicative`` (case-insensitive). When omitted the per-station type
+falls back to ``RunConfig.measurement_type`` (default ``fixed``), so
+existing 12-column startup.ini files keep producing bit-identical
+results.
 """
 from __future__ import annotations
 
@@ -42,6 +48,16 @@ class Station:
     area_type: str        # urban / suburban / rural
     siting: str
     variables: List[str]  # e.g. ['NO2','NOx','O3','PM10']
+    measurement_type: str = ""   # 'fixed' | 'indicative' — per-station
+                                 # measurement category, drives U(O) lookup in
+                                 # uncertainty.load_uncertainty. The empty
+                                 # string is the "unspecified" sentinel: when
+                                 # the optional 13th column is missing from
+                                 # the startup.ini row, the run default
+                                 # (RunConfig.measurement_type) is filled in
+                                 # by the pipeline via apply_run_default_type.
+                                 # This preserves bit-identical behaviour for
+                                 # legacy 12-column files.
 
 
 @dataclass
@@ -132,12 +148,25 @@ def load_startup(path: str | Path) -> Startup:
             atype = parts[9].lower()
             siting = parts[10]
             varlist = [v for v in parts[11].split("*") if v]
+            # Optional 13th column: measurement type ('fixed' | 'indicative').
+            # An empty string here means "not specified" — the pipeline will
+            # later fill in the run-level default. We normalise case so the
+            # downstream comparison against the 'type' column of the params
+            # CSV (which is lowercase) is unambiguous.
+            mtype_raw = parts[12] if len(parts) > 12 else ""
+            mtype = mtype_raw.strip().lower()
+            if mtype not in ("", "fixed", "indicative"):
+                # Unknown value: treat as unspecified and warn via the dataclass
+                # default. Loud failure would break legacy files that happen to
+                # have a trailing semicolon or stray text in this column.
+                mtype = ""
         except (ValueError, IndexError):
             continue
         stations[code] = Station(
             code=code, name=name, abbreviation=abbrev, altitude=altitude,
             lon=lon, lat=lat, gmt_lag=gmt_lag, region=region,
             station_type=stype, area_type=atype, siting=siting, variables=varlist,
+            measurement_type=mtype,
         )
 
     return Startup(year=year, frequency=frequency, scale=scale,
@@ -162,4 +191,42 @@ def filter_stations(
         if poll not in [v.upper() for v in st.variables]:
             continue
         out[code] = st
+    return out
+
+
+def apply_run_default_type(
+    stations: Dict[str, Station],
+    default_type: str,
+) -> Dict[str, Station]:
+    """Fill ``Station.measurement_type`` for any station that left it blank.
+
+    The 13th column ``MeasurementType`` in startup.ini is optional. When
+    absent for a given row, ``load_startup`` parses it as the empty
+    string. This helper replaces those blanks with the run-level default
+    (``RunConfig.measurement_type``), so the rest of the pipeline can
+    treat ``Station.measurement_type`` as authoritative without ever
+    consulting the run config again.
+
+    Returns a NEW dict; the originals are not mutated (Station is a
+    plain dataclass, not frozen, so we copy by recreation to keep this
+    function explicitly non-destructive).
+    """
+    if default_type not in ("fixed", "indicative"):
+        raise ValueError(
+            f"apply_run_default_type: default_type must be 'fixed' or "
+            f"'indicative', got {default_type!r}"
+        )
+    out: Dict[str, Station] = {}
+    for code, st in stations.items():
+        if st.measurement_type:
+            out[code] = st
+        else:
+            out[code] = Station(
+                code=st.code, name=st.name, abbreviation=st.abbreviation,
+                altitude=st.altitude, lon=st.lon, lat=st.lat,
+                gmt_lag=st.gmt_lag, region=st.region,
+                station_type=st.station_type, area_type=st.area_type,
+                siting=st.siting, variables=list(st.variables),
+                measurement_type=default_type,
+            )
     return out
