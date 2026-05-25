@@ -90,15 +90,26 @@ follows:
     contribute to the same p90 regardless of type — useful for an
     overall MQO statement when both sub-networks are equally weighted.
   - A **per-type** summary (`summary_by_type_<run>.csv`) with one row
-    per measurement type — this is the AAQD-aligned view for formal
-    compliance, since fixed and indicative stations have separate
-    `β` and MPC thresholds.
+    per measurement type — this is the AAQD-aligned view, since fixed
+    and indicative stations have separate `β` and MPC thresholds.
 - **SI is the one exception**: a pooled SI is not defined for a
   mixed network (the spatial RMSE/correlation would mix two different
   uncertainty regimes in its denominator). In a mixed run the pooled
   SI fields are written as `NaN` and only the per-type SI values in
   `summary_by_type_<run>.csv` are meaningful. This matches MQOR's
   `calc_longterm_type_stats` policy.
+- **Temporal-coherence MPIs are not partitioned by measurement type**:
+  the 9-cell grid lives in its own `coherence_<run>.csv` (long format:
+  `contrast`, `class`, `MPI`, `pass`) and contains the pooled values
+  only. A measurement-type split is not emitted by design — the cells
+  are already partitioned along the `class ∈ {industry, traffic,
+  background}` axis (Station Type), and the typical FAIRMODE network
+  rarely has enough indicative stations per class to support a further
+  sub-split that would yield a robust p90. The per-station Δ_s used
+  inside each cell still respects the per-station denominator rule
+  (each station normalised by its own `D_long`), so in mixed runs the
+  cell pools the two uncertainty regimes at the *aggregation* step, as
+  IDL DTL does.
 
 Each indicator section below restates how it behaves in a mixed
 network.
@@ -316,7 +327,7 @@ Per-station MQI uses each station's own `U(O)` curve (the `fixed` or
 `Station.measurement_type`). At the network level the run produces
 **both** a pooled p90 (all stations, in `summary_<run>.csv`) and a
 per-type p90 (one value per measurement type, in
-`summary_by_type_<run>.csv`). MQO compliance should be read off the
+`summary_by_type_<run>.csv`). The MQO assessment should be read off the
 per-type file when fixed and indicative stations have separate `β`
 thresholds in the AAQD.
 
