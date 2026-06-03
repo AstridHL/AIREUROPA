@@ -7,10 +7,8 @@
 **Changelog from v1.0:**
 - Full coverage of every indicator defined in JRC146736 §3.3, §3.4,
   §3.7.1, §3.7.2 **and §3.7.3** (was: §3.3, §3.4, §3.7.1, §3.7.2 only).
-- Adopted the `mqor` β convention everywhere: the stringency factor in
-  every denominator is **`sqrt(1 + β²)`**, applied uniformly to AAQD and
-  CEN runs. The *only* thing that differs between `uncertainty_def: aaqd`
-  and `uncertainty_def: cen` is the shape of the `U(O)` curve.
+- Adopted the `mqor` β convention: the stringency factor in every
+  denominator is **`sqrt(1 + β²)`**, applied uniformly.
 
 ---
 
@@ -42,20 +40,13 @@ model, one domain), **every indicator listed in the Guidance Document**:
 
 with the associated MQO / MPC pass-fail flags at the 90th-percentile.
 
-It supports **two interchangeable measurement-uncertainty curves**,
-toggled by a single config flag:
+It uses the AAQD measurement-uncertainty curve:
 
 - `uncertainty_def: aaqd` — Directive 2024/2881 piecewise function
   (Guidance Document §3.3, Table 1).
-- `uncertainty_def: cen`  — CEN/TC 264/WG 43 smooth function (Guidance
-  Document Annex 1; `mqor` `data-raw/params.csv`, "normative" rows).
 
-**Both formulations plug into the same downstream math.** The β
-stringency multiplier is applied identically (`sqrt(1 + β²)`) in every
-indicator denominator regardless of which `U(O)` curve is selected.
-Switching AAQD ↔ CEN therefore changes (a) the shape of `U(O)`, (b)
-the value of β read from the corresponding parameter table, and (c) the
-absolute values of every indicator — but **not** the formula structure.
+The β stringency multiplier is applied as `sqrt(1 + β²)` in every
+indicator denominator.
 
 It also produces eight diagnostic diagrams (radar, target, temporal–
 spatial report, scatter, Taylor, scatter–dynamic-evaluation, bar, time
@@ -77,7 +68,7 @@ fmm_assess/
 ├── __init__.py
 ├── cli.py                       # F5-runnable entry point for Spyder
 ├── config.py                    # YAML run config (pydantic v2)
-├── uncertainty.py               # U(O): AAQD piecewise + CEN smooth (§5)
+├── uncertainty.py               # U(O): AAQD piecewise (§5)
 ├── stats_core.py                # bias, rmse, crmse, corr, sd, rmsu (paired)
 ├── indicators.py                # ALL §3 indicators, mqor-style sqrt(1+β²)
 ├── aggregations.py              # hourly→required temporal aggregation
@@ -97,8 +88,7 @@ fmm_assess/
 │   ├── bars.py
 │   └── timeseries.py
 ├── data/
-│   ├── uncertainty_aaqd.csv     # Table 1 of the Guidance Document
-│   └── uncertainty_cen.csv      # mqor params.csv, "normative" rows
+│   └── uncertainty_aaqd.csv     # Table 1 of the Guidance Document
 └── tests/
     ├── test_uncertainty.py
     ├── test_stats_core.py
@@ -188,8 +178,8 @@ aggregations:
   - short          # hourly for NO2; daily for PM10/PM25; daily-8h-max for O3
   - long           # annual mean
 
-# Uncertainty toggle — the AAQD vs CEN switch.
-uncertainty_def: aaqd       # aaqd | cen
+# Uncertainty definition.
+uncertainty_def: aaqd       # aaqd
 measurement_type: fixed     # fixed | indicative — RUN-LEVEL DEFAULT applied
                             # to any station whose 13th [MONITORING] column is
                             # blank/absent. Stations that supply an explicit
@@ -222,17 +212,16 @@ timeseries:
 ```
 
 `measurement_type` selects between the "fixed" and "indicative" rows of
-the CEN parameter table (which carry **different β** — see §5.2).
-For AAQD, the same flag selects between two rows of the AAQD table,
-which also carry slightly different β values (AAQD Annex V).
+the AAQD parameter table (which carry **different β** — see §5.2;
+AAQD Annex V).
 
 ---
 
 ## 5. Measurement uncertainty `U(O)`
 
-Both formulations return the **absolute** measurement uncertainty in
+The formulation returns the **absolute** measurement uncertainty in
 µg/m³ at the observation concentration `O` (or at the time-series mean
-`Ō` for long-term). They share a uniform Python signature:
+`Ō` for long-term). Uniform Python signature:
 
 ```python
 def U_of_O(O: np.ndarray, params: UncertaintyParams) -> np.ndarray: ...
@@ -308,86 +297,13 @@ the β column means the AAQD does not prescribe a β value for that
 (pollutant, type) pair; in that case `fmm_assess` does not compute an
 MQI/MPI for it (`load_uncertainty` raises a clear error).
 
-### 5.2 `uncertainty_def: cen` — smooth (Guidance Annex 1)
+### 5.2 Root-mean-square uncertainty `RMSU_O`
 
-Identical form to `mqor::scalar_uncer()`:
+For a time series of length N, aggregate point-wise:
 
-```
-U_O(O) = U_O,r(RV) · sqrt( (1 − α²) · O² + α² · RV² )
-```
+`RMSU_O = sqrt( mean( U_of_O(O_t)² ) )`
 
-Parameters live in [`data/uncertainty_cen.csv`](../data/uncertainty_cen.csv)
-(byte-identical copy of `mqor/data-raw/params.csv`). CSV columns:
-`term`, `pollutant`, `time`, `type`, `rv_unit`, `rv` = `RV`, `u_rv` =
-`U_r`, `a` = `α`, `b` = `β`, `status` (`normative` for the four
-Guidance-Document core pollutants × two terms × two types — 16 rows
-total —  `informative` for additional rows kept for compatibility with
-the wider AAQD pollutant set).
-
-**Full combination — every `(term, pollutant, time resolution, type)`
-shipped in the bundled parameter table.**
-
-| term  | pollutant | time res.            | type       | RV   | unit   | U_r  | α     | β     | status      |
-|-------|-----------|----------------------|------------|------|--------|------|-------|-------|-------------|
-| short | NO2       | hourly               | fixed      | 200  | µg/m³  | 0.15 | 0.23  | 3.2   | normative   |
-| short | NO2       | hourly               | indicative | 200  | µg/m³  | 0.25 | 0.23  | 1.92  | normative   |
-| short | O3        | max daily 8hr mean   | fixed      | 120  | µg/m³  | 0.15 | 0.30  | 2.2   | normative   |
-| short | O3        | max daily 8hr mean   | indicative | 120  | µg/m³  | 0.25 | 0.30  | 1.32  | normative   |
-| short | PM10      | daily                | fixed      | 45   | µg/m³  | 0.25 | 0.35  | 2.2   | normative   |
-| short | PM10      | daily                | indicative | 45   | µg/m³  | 0.50 | 0.35  | 1.1   | normative   |
-| short | PM2.5     | daily                | fixed      | 25   | µg/m³  | 0.25 | 0.60  | 2.5   | normative   |
-| short | PM2.5     | daily                | indicative | 25   | µg/m³  | 0.35 | 0.60  | 1.79  | normative   |
-| long  | NO2       | annual               | fixed      | 20   | µg/m³  | 0.30 | 0.98  | 1.4   | normative   |
-| long  | NO2       | annual               | indicative | 20   | µg/m³  | 0.40 | 0.98  | 1.05  | normative   |
-| long  | O3        | seasonal             | fixed      | 60   | µg/m³  | 0.15 | 0.35  | 1.7   | normative   |
-| long  | O3        | seasonal             | indicative | 60   | µg/m³  | 0.25 | 0.35  | 1.02  | normative   |
-| long  | PM10      | annual               | fixed      | 20   | µg/m³  | 0.20 | 0.60  | 1.3   | normative   |
-| long  | PM10      | annual               | indicative | 20   | µg/m³  | 0.30 | 0.60  | 0.87  | normative   |
-| long  | PM2.5     | annual               | fixed      | 10   | µg/m³  | 0.30 | 0.80  | 1.7   | normative   |
-| long  | PM2.5     | annual               | indicative | 10   | µg/m³  | 0.40 | 0.80  | 1.28  | normative   |
-| short | NO2       | daily                | fixed      | 50   | µg/m³  | 0.15 | 0.80  | 3.2   | informative |
-| short | NO2       | daily                | indicative | 50   | µg/m³  | 0.25 | 0.80  | 1.92  | informative |
-| short | SO2       | daily                | fixed      | 50   | µg/m³  | 0.15 | 0.75  | 3.2   | informative |
-| short | SO2       | daily                | indicative | 50   | µg/m³  | 0.25 | 0.75  | 1.92  | informative |
-| short | SO2       | hourly               | fixed      | 350  | µg/m³  | 0.15 | 0.15  | 3.2   | informative |
-| short | SO2       | hourly               | indicative | 350  | µg/m³  | 0.25 | 0.15  | 1.92  | informative |
-| short | CO        | daily                | fixed      | 4    | mg/m³  | 0.15 | 0.85  | 3.2   | informative |
-| short | CO        | daily                | indicative | 4    | mg/m³  | 0.25 | 0.85  | 1.92  | informative |
-| short | CO        | max daily 8hr mean   | fixed      | 10   | mg/m³  | 0.10 | 0.55  | 4.9   | informative |
-| short | CO        | max daily 8hr mean   | indicative | 10   | mg/m³  | 0.20 | 0.55  | 2.45  | informative |
-| long  | SO2       | annual               | fixed      | 20   | µg/m³  | 0.30 | 0.96  | 1.4   | informative |
-| long  | SO2       | annual               | indicative | 20   | µg/m³  | 0.40 | 0.96  | 1.05  | informative |
-| long  | benzene   | annual               | fixed      | 3.4  | µg/m³  | 0.22 | 0.55  | 1.7   | informative |
-| long  | benzene   | annual               | indicative | 3.4  | µg/m³  | 0.32 | 0.55  | 1.21  | informative |
-| long  | lead      | annual               | fixed      | 0.5  | µg/m³  | 0.25 | 0.20  | 1.7   | informative |
-| long  | lead      | annual               | indicative | 0.5  | µg/m³  | 0.35 | 0.20  | —     | informative |
-| long  | arsenic   | annual               | fixed      | 6    | ng/m³  | 0.40 | 0.05  | 1.1   | informative |
-| long  | arsenic   | annual               | indicative | 6    | ng/m³  | 0.50 | 0.05  | —     | informative |
-| long  | cadmium   | annual               | fixed      | 5    | ng/m³  | 0.40 | 0.05  | 1.1   | informative |
-| long  | cadmium   | annual               | indicative | 5    | ng/m³  | 0.50 | 0.05  | —     | informative |
-| long  | nickel    | annual               | fixed      | 20   | ng/m³  | 0.40 | 0.25  | 1.1   | informative |
-| long  | nickel    | annual               | indicative | 20   | ng/m³  | 0.50 | 0.25  | —     | informative |
-| long  | B(a)P     | annual               | fixed      | 1    | ng/m³  | 0.50 | 0.069 | 1.1   | informative |
-| long  | B(a)P     | annual               | indicative | 1    | ng/m³  | 0.60 | 0.069 | —     | informative |
-
-A dash (`—`) in the β column means CEN/TC 264 does not prescribe a β
-value for the (pollutant, type) pair; `load_uncertainty` raises a clear
-error if such a row is requested. The `normative` rows are the only
-ones used in formal FAIRMODE benchmarking; `informative` rows are
-included for completeness and to support exploratory work on pollutants
-outside the WG3 core set.
-
-### 5.3 Root-mean-square uncertainty `RMSU_O`
-
-For a time series of length N:
-
-- **AAQD**: aggregate point-wise — `RMSU_O = sqrt( mean( U_of_O(O_t)² ) )`.
-- **CEN**: closed-form (Annex 1, Eq. 22) —
-  `RMSU_O = U_O,r(RV) · sqrt( (1 − α²) · (Ō² + σ_O²) + α² · RV² )`.
-
-Both branches are computed in the curve module and exposed through one
-common helper. For long-term, `RMSU_Ō = U_of_O(Ō)` for AAQD, and the
-CEN expression with `σ_O = 0` (single value).
+For long-term, `RMSU_Ō = U_of_O(Ō)` (single value).
 
 ---
 
@@ -413,10 +329,8 @@ Directive 2024/2881.
 
 ### 6.2 Seasonal mean (long-term O3)
 
-Reference period Apr 1 – Sep 30 inclusive. Used with the CEN long-term
-O3 row (RV=60, β=1.7); AAQD does not specify a long-term O3 MQO, so a
-CEN-equivalent row is used regardless of `uncertainty_def` with a
-warning logged.
+Reference period Apr 1 – Sep 30 inclusive. Used with the long-term
+O3 row (RV=60, β=1.7).
 
 ### 6.3 75 % rule (`filters.rule_75`)
 
@@ -431,10 +345,7 @@ a NaN in either side disqualifies that timestep.
 
 > **Master rule (mqor convention).** Every MQI / MPI denominator has the
 > form `sqrt(1 + β²) · RMSU_O`. The factor `sqrt(1 + β²)` is *the*
-> stringency adjustment; it is applied identically for `uncertainty_def
-> = aaqd` and `uncertainty_def = cen`. The only thing that differs
-> between the two definitions is what `RMSU_O` evaluates to (because
-> `U(O)` is shaped differently — §5).
+> stringency adjustment.
 
 All formulas below come from §3.3, §3.4, §3.7.1, §3.7.2 and §3.7.3 of
 the Guidance Document, cross-checked against `mqor::statistics.R`.
@@ -454,11 +365,9 @@ D_short = sqrt(1 + β_short²) · rmsu(O, params_short)
 D_long  = sqrt(1 + β_long²)  · rmsu([Ō], params_long)
 ```
 
-`rmsu(...)` dispatches on `params.definition`:
-
-- AAQD → `sqrt(mean(U_of_O(O_t)²))`
-- CEN  → Annex 1 Eq. 22 closed form (collapses to `U_of_O(Ō)` for the
-  long-term single-value case).
+`rmsu(...)` computes `sqrt(mean(U_of_O(O_t)²))` over the paired
+hourly/daily observation series (collapses to `U_of_O(Ō)` for the
+long-term single-value case).
 
 This `D` appears in every formula in §7.2–§7.7.
 
@@ -519,8 +428,7 @@ BIAS_sp  = mean_i(M̄_i) − mean_i(Ō_i)
 R_sp     = cor(M̄_i, Ō_i)
 
 D_long_sp = sqrt(1 + β_long²) · RMSU_Ō,sp
-            with RMSU_Ō,sp = sqrt( mean_i( U_of_O(Ō_i)² ) )    [AAQD]
-            or  the CEN Annex 1 Eq. 22 form with O→Ō_i, σ_O→σ_O,sp [CEN]
+            with RMSU_Ō,sp = sqrt( mean_i( U_of_O(Ō_i)² ) )
 
 SI_RMSE  = RMSE_sp                              / D_long_sp     (MPC: SI_RMSE ≤ 1)
 SI_B     = BIAS_sp                              / D_long_sp     (MPC: |SI_B|   ≤ 1)
@@ -678,8 +586,7 @@ One dot per station:
 
 Grey / green disc of radius 1 = MQO-fulfilment zone. Annotations:
 `MQI_short,90th` (pass/fail), `MQI_long,90th` (pass/fail), β,
-`U_O,fix(LV)` (AAQD) or `U_r(RV)`+`RV` (CEN), LV. Optional colouring
-by station type.
+`U_O,fix(LV)`, LV. Optional colouring by station type.
 
 ### 9.3 Temporal–Spatial Report (`plots/ts_report.py`) — DTL §TS REPORT
 
@@ -815,12 +722,11 @@ pipeline. Assertions:
 - A coherence-grid fixture covers each contrast × class cell, including
   the "fewer than 2 stations → NaN" edge case.
 
-**Cross-validation:** one fixture station is bundled with its `mqor` R
-output (`MQI`, `TI_B`, `TI_R`, `TI_σ`, `SI_RMSE`) pre-computed. The
-Python pipeline must match within 1e-4 relative tolerance when run with
-`uncertainty_def: cen`, `measurement_type: fixed`. For `uncertainty_def:
-aaqd` the same fixture is checked against an analytically computed
-denominator (since `mqor` does not implement the AAQD curve).
+**Cross-validation:** one fixture station is bundled with reference
+values pre-computed against an analytically known denominator.
+`MQI`, `TI_B`, `TI_R`, `TI_σ` and `SI_RMSE` are checked to within
+1e-4 relative tolerance for `uncertainty_def: aaqd`,
+`measurement_type: fixed`.
 
 ---
 
@@ -864,6 +770,3 @@ Tracked in `TODO.md`, derived from Guidance §5 and informal DTL feedback:
   evaluation complementing FAIRMODE's MQO.* Geosci. Model Dev. 18,
   4231–4245. Underlies the §3.7.3 complementary indicators implemented
   here (UB–RB, UT–UB, temporal-coherence grid).
-- **Pernigotti, D., Thunis, P., Gerboles, M., Belis, C., 2013.** *Model
-  quality objectives based on measurement uncertainty.* Atmos. Environ.
-  79, 869–878. Underlies the CEN smooth uncertainty curve.
