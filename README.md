@@ -74,7 +74,7 @@ Every run is driven by a `run.yaml`. The minimum looks like:
 run_id:      my_assessment
 pollutant:   NO2
 year:        2022
-uncertainty_def: aaqd        # or 'cen'
+uncertainty_def: aaqd
 
 inputs:
   startup_ini: ./startup.ini
@@ -131,14 +131,13 @@ difference is interactivity, not data.
 python -m pytest fmm_assess/tests -v
 ```
 
-70 tests covering: uncertainty curves (AAQD piecewise, CEN smooth),
-paired statistics and the Pythagoras identity, Eq. 5 90th-percentile
-interpolation, aggregations (NO2 hourly, PM10 daily 75 % rule, O3
-8h-max, O3 seasonal), mixed-network dispatch, the IDL-aligned
-spatial-gradient and temporal-coherence MPIs, an end-to-end pipeline
-run on a synthetic NO2 fixture, and a cross-check against the `mqor`
-R reference on `mqor::demo_longterm` / `demo_shortterm` (PM10, 15
-stations, 5+ decimal places).
+70 tests covering: AAQD uncertainty curves, paired statistics and the
+Pythagoras identity, Eq. 5 90th-percentile interpolation, aggregations
+(NO2 hourly, PM10 daily 75 % rule, O3 8h-max, O3 seasonal), mixed-network
+dispatch, the IDL-aligned spatial-gradient and temporal-coherence MPIs,
+an end-to-end pipeline run on a synthetic NO2 fixture, and a cross-check
+against the `mqor` R reference on `mqor::demo_longterm` /
+`demo_shortterm` (PM10, 15 stations, 5+ decimal places).
 
 ---
 
@@ -149,7 +148,7 @@ The README is intentionally short. Detailed documentation lives in
 
 | Topic | File | What's in it |
 |---|---|---|
-| **Indicator definitions** | [`fmm_assess/docs/INDICATORS.md`](fmm_assess/docs/INDICATORS.md) | Formulas for MQI, TI, SI, MPI; uncertainty curves (AAQD / CEN); reading guides per indicator; cross-walks to MQOR and IDL DTL with numerical-verification summaries |
+| **Indicator definitions** | [`fmm_assess/docs/INDICATORS.md`](fmm_assess/docs/INDICATORS.md) | Formulas for MQI, TI, SI, MPI; AAQD uncertainty curve; reading guides per indicator; cross-walks to MQOR and IDL DTL with numerical-verification summaries |
 | **Plot reading guide** | [`fmm_assess/docs/PLOTS.md`](fmm_assess/docs/PLOTS.md) | What each of the eight diagrams shows and how to read it; triage workflow for MQO failures; mixed-network rendering details per plot |
 | **Conventions cheat-sheet** | [`fmm_assess/docs/CONVENTIONS.md`](fmm_assess/docs/CONVENTIONS.md) | β usage matrix, σ ddof, sign rules, percentile rule, MPC/MQO criteria, time conventions, reference-implementation alignment |
 | **Full specification** | [`fmm_assess/docs/TECH_SPEC_fmm_assess.md`](fmm_assess/docs/TECH_SPEC_fmm_assess.md) | Run-config reference, mqor mapping, every decision and why |

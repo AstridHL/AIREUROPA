@@ -75,10 +75,9 @@ The **grey unit disc** is the MQO-fulfilment zone — points inside have
 ### Side panel
 
 - `MQI_short,90th` and `MQI_long,90th` with pass/fail (green ≤ 1, red > 1).
-- Uncertainty parameters used (α, β, RV, U_Or(RV) for CEN; β, LV, U_φ,
-  U_Of(LV)/LV for AAQD).
+- Uncertainty parameters used (β, LV, U_φ, U_Of(LV)/LV for AAQD).
 - The three temporal MPIs `TI_B`, `TI_R`, `TI_σ` (90th-percentile values).
-- Uncertainty definition footer (AAQD or CEN).
+- Uncertainty definition footer (AAQD).
 
 ### How to read
 

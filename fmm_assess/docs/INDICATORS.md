@@ -131,7 +131,7 @@ short-term aggregation):
 - `R` — Pearson correlation between obs and model at station *s* (temporal)
 - `R_sp` — Pearson correlation between station means (spatial)
 - `BIAS = mean(M − O)`, `RMSE`, `CRMSE` — paired statistics (formulas below)
-- `β_short`, `β_long` — stringency factors (AAQD / CEN parameters)
+- `β_short`, `β_long` — stringency factors (AAQD parameters)
 - `U_O(O)` — measurement-uncertainty function (§measurement-uncertainty)
 - `RMSU_O` — root-mean-square of `U_O(O_t)` over the time series
 
@@ -223,7 +223,7 @@ The R-style 1-indexing in the Guidance Document is translated to
 
 The denominator `D` depends on a curve `U_O(O)` giving the expected
 measurement uncertainty as a function of concentration. `fmm_assess`
-implements both definitions in the Guidance Document.
+implements the AAQD definition from the Guidance Document.
 
 ### AAQD piecewise (GD §3.3)
 
@@ -241,20 +241,6 @@ For short-term PM10, PM2.5, O3, NO2, SO2 and CO the AAQD prescribes
 specific `U_∅` values (4, 3, 10, 3, 5 µg/m³ and 0.5 mg/m³ respectively);
 for everything else `U_∅ = U_{O,fix}(LV)`. Parameters live in
 [`fmm_assess/data/uncertainty_aaqd.csv`](../data/uncertainty_aaqd.csv).
-
-### CEN smooth (GD Annex 1, Eq. 21)
-
-Smooth combination of a proportional and a non-proportional component,
-controlled by `α`:
-
-$$
-U_O(O) = U_{O,r}(RV) \cdot \sqrt{(1 - \alpha^2)\,O^2 + \alpha^2\,RV^2}
-$$
-
-Reduces to `α·U_{O,r}(RV)·RV` at `O = 0` and to `U_{O,r}(RV)·O` for
-very large `O`. Parameters live in
-[`fmm_assess/data/uncertainty_cen.csv`](../data/uncertainty_cen.csv)
-(verbatim copy of `mqor::default_params`).
 
 ### RMSU
 
@@ -575,10 +561,9 @@ indicator aligns with the two reference implementations.
 ### vs MQOR (R package)
 
 MQI, TI and SI are **identical** to MQOR — same formulas, same
-coefficients, verified numerically. The CEN parameter table
-[`uncertainty_cen.csv`](../data/uncertainty_cen.csv) is byte-identical
-to MQOR's `data-raw/params.csv` (40 rows × 10 columns, line endings
-the only difference).
+coefficients, verified numerically. The AAQD parameter table
+[`uncertainty_aaqd.csv`](../data/uncertainty_aaqd.csv) is aligned
+with the normative rows of MQOR's `data-raw/params.csv`.
 
 | Indicator | fmm_assess | MQOR R function |
 |---|---|---|

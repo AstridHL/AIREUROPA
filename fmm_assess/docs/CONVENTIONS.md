@@ -31,8 +31,8 @@ $$
 | `D_long` | MQI_long (per-station) | `√(1+β²_long) · U(Ō_s)` for one station's annual mean |
 | `D_sp` | SI rows (single scalar) | `√(1+β²_long) · RMSU_Ō` over station annual means |
 
-The `√(1+β²)` factor is the *stringency* adjustment from CEN/TC 264 WG43
-and the Guidance Document.
+The `√(1+β²)` factor is the *stringency* adjustment from the Guidance
+Document.
 
 The §3.7.3 coherence MPIs and §3.7.2 gradient MPIs use **each station's
 own** `U_O(Ō_s)` per-station — same `D = √(1+β²_long)·U_O(Ō_s)`,
@@ -81,9 +81,8 @@ for the per-indicator behaviour.
 
 ## Which β?
 
-`β` is read from the uncertainty parameters CSV
-([`uncertainty_aaqd.csv`](../data/uncertainty_aaqd.csv) or
-[`uncertainty_cen.csv`](../data/uncertainty_cen.csv)). Which row gets
+`β` is read from the AAQD uncertainty parameters CSV
+([`uncertainty_aaqd.csv`](../data/uncertainty_aaqd.csv)). Which row gets
 selected depends on the indicator's term:
 
 | Indicator | β used | Reason |
@@ -328,19 +327,17 @@ Where IDL DTL and MQOR disagree on a formula:
   5.5×10⁻¹⁷; p90 diff 0.0.
 - **MPI gradient UT-UB vs IDL DTL reference port**: per-station and p90 max |diff|
   both 0.0.
-- **CEN parameter table**: byte-identical to MQOR `data-raw/params.csv`
-  (40 rows × 10 cols, only line endings differ).
+- **AAQD parameter table**: aligned with MQOR's normative rows in
+  `data-raw/params.csv` (rows of `def == "aaqd"`).
 
 ### Notes
 
 - **AAQD U(O) curve**: `fmm_assess` uses the FAIRMODE-WG3 piecewise
   form (`U_φ + O·(U_LV − U_φ)/LV` for O ≤ LV; `O · U_LV/LV` for O > LV).
   IDL DTL uses the legacy Δ-Tool form `rel_T · max(O, LV)` (flat
-  at `rel_T·LV` below LV). These differ for the **AAQD branch only**;
-  the CEN smooth form is identical in both. For NO₂ short-term, the
-  difference produces MQI values ~3× larger in `fmm_assess` than in
-  IDL DTL at typical hourly concentrations. The fmm_assess form is
-  what MQOR uses too.
+  at `rel_T·LV` below LV). For NO₂ short-term, the difference produces
+  MQI values ~3× larger in `fmm_assess` than in IDL DTL at typical
+  hourly concentrations. The fmm_assess form is what MQOR uses too.
 
 - **TI_R differs structurally between MQOR/fmm_assess and IDL DTL**.
   MQOR: `√(2·σ_M·σ_O·(1−R)) / D` (square root in numerator, single

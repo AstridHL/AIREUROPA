@@ -19,5 +19,5 @@ mqor R reference on this fixed dataset.
   running 2025-01-01..2025-01-05).
 
 Both correspond to PM10 fixed measurements (`type = "fixed"` in mqor),
-year 2025 (matching the CEN technical specification appendices the
-mqor authors cite as the source of these numbers).
+year 2025 (matching the technical-specification appendices the mqor
+authors cite as the source of these numbers).
