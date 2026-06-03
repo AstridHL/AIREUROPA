@@ -128,7 +128,44 @@ def _save_fig_plotly(fig, out_dir: Path, base: str, formats, dpi: int):
             break  # don't keep trying other formats if kaleido is missing
 
 
-def _write_per_station_csv(per_station, path: Path):
+def _write_per_station_csv(per_station, path: Path, agg=None):
+    """Write the per-station CSV.
+
+    Extra columns ``coh_seasonal``, ``coh_week``, ``coh_day``,
+    ``MPI_UT_UB``, ``MPI_UB_RB`` are populated from ``agg`` when
+    provided. The coherence values are the per-station contribution
+    behind the ``MPI_coherence`` cell that applies to that station
+    (looked up by the station's ``station_type``: industrial ↔
+    industry, traffic ↔ traffic, background ↔ background). The
+    gradient values are signed and only defined for the near-source
+    class of each gradient — UT for UT-UB, UB for UB-RB; NaN for
+    every other station. When ``agg`` is ``None`` these columns
+    are written as NaN to keep the schema stable across callers.
+    """
+    # Build lookups: station_code → coherence value per contrast,
+    # and station_code → signed gradient. The per-station vectors
+    # behind the 3×3 coherence grid only carry a value for the
+    # station's own class, so we collapse the 3 cells the station
+    # belongs to into 3 scalar lookups (one per contrast).
+    coh_lookup = {"seasonal": {}, "week": {}, "day": {}}
+    ut_ub_lookup: dict = {}
+    ub_rb_lookup: dict = {}
+    if agg is not None:
+        # Coherence: dict[(contrast, cls_lbl)] → [(code, |Δ_s|), ...]
+        # Each station's code appears in EXACTLY ONE cls_lbl group
+        # per contrast (because cls_lbl is derived from its own
+        # station_type). So we can flatten across cls_lbl safely.
+        for (contrast, _cls), pairs in agg.MPI_coherence_distributions.items():
+            tbl = coh_lookup.get(contrast)
+            if tbl is None:
+                continue
+            for code, val in pairs:
+                tbl[code] = val
+        for code, val in agg.MPI_UT_UB_distribution:
+            ut_ub_lookup[code] = val
+        for code, val in agg.MPI_UB_RB_distribution:
+            ub_rb_lookup[code] = val
+
     rows = []
     for s in per_station:
         rows.append({
@@ -156,6 +193,17 @@ def _write_per_station_csv(per_station, path: Path):
             "dWS_obs": s.dWS_obs, "dWS_mod": s.dWS_mod,
             "dWkWe_obs": s.dWkWe_obs, "dWkWe_mod": s.dWkWe_mod,
             "dDN_obs": s.dDN_obs, "dDN_mod": s.dDN_mod,
+            # Coherence (final §7.7 normalised values, absolute):
+            # one value per contrast that applies to this station.
+            # NaN where the station's class has no value in that
+            # contrast (e.g. day-night for non-hourly aggregations).
+            "coh_seasonal": coh_lookup["seasonal"].get(s.station, float("nan")),
+            "coh_week":     coh_lookup["week"].get(s.station,     float("nan")),
+            "coh_day":      coh_lookup["day"].get(s.station,      float("nan")),
+            # Signed gradient values; NaN for stations that aren't
+            # in the near-source class of the relevant gradient.
+            "MPI_UT_UB": ut_ub_lookup.get(s.station, float("nan")),
+            "MPI_UB_RB": ub_rb_lookup.get(s.station, float("nan")),
         })
     pd.DataFrame(rows).to_csv(path, index=False, float_format="%.6g")
 
@@ -428,7 +476,8 @@ def run_assessment(config_path: str | Path) -> Results:
 
     # --- CSV outputs -----------------------------------------------------
     _write_per_station_csv(per_station,
-                           out_dir / f"per_station_{cfg.run_id}.csv")
+                           out_dir / f"per_station_{cfg.run_id}.csv",
+                           agg=agg)
     _write_summary_csv(agg, cfg.run_id,
                        out_dir / f"summary_{cfg.run_id}.csv")
     # Per-type summary: always written (even when only one type is
@@ -437,7 +486,7 @@ def run_assessment(config_path: str | Path) -> Results:
     # main summary.
     _write_summary_by_type_csv(agg_by_type, cfg.run_id,
                                out_dir / f"summary_by_type_{cfg.run_id}.csv")
-    _write_coherence_csv(agg, out_dir / f"coherence_{cfg.run_id}.csv")
+    _write_coherence_csv(agg, out_dir / f"summary_temporal_coherence_{cfg.run_id}.csv")
 
     # --- Figures ---------------------------------------------------------
     formats = cfg.outputs.formats

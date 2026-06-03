@@ -785,7 +785,7 @@ Files written to `cfg.outputs.dir/`:
 | `per_station_<run_id>.csv`        | one row per station: type/area, **measurement_type**, BIAS, RMSE, CRMSE, σ_O, σ_M, R, D_short, D_long, MQI_short, MQI_long, TI_B, TI_R, TI_σ, plus ΔWS_obs/mod, ΔWkWe_obs/mod, ΔDN_obs/mod |
 | `summary_<run_id>.csv`            | one row (POOLED — all stations contribute regardless of measurement_type): MQI_short_p90, MQI_long_p90, TI_*_p90, SI_*, MPI_UB-RB, MPI_UT-UB, all pass flags |
 | `summary_by_type_<run_id>.csv`    | mqor `by_type` slot: one row per measurement_type present in the network, same columns as `summary_<run_id>.csv` prefixed by `measurement_type` |
-| `coherence_<run_id>.csv`          | 3 × 3 grid (seasonal/week/day × industry/traffic/background) with MPI value + pass flag per cell |
+| `summary_temporal_coherence_<run_id>.csv`          | 3 × 3 grid (seasonal/week/day × industry/traffic/background) with MPI value + pass flag per cell |
 | `radar.<png\|pdf>`                | §9.1                                                                                     |
 | `target.<png\|pdf>`               | §9.2                                                                                     |
 | `ts_report.<png\|pdf>`            | §9.3                                                                                     |
