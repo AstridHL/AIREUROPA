@@ -1,7 +1,7 @@
 # fmm_assess
 
 **FAIRMODE Modelling-Assessment Evaluation Tool** — Python port of the
-DeltaToolLight assessment workflow.
+DeltaToolLight assessment workflow and code.
 
 Computes every indicator in §3.3, §3.4, §3.7.1, §3.7.2 and §3.7.3 of the
 FAIRMODE Guidance Document v4.0 (JRC146736) and renders eight diagnostic
