@@ -269,7 +269,7 @@ boundary-layer mixing-height errors and would dominate the contrast
 diagnosis.
 
 The Day/Night MPI is computed **only for hourly aggregation**. For
-daily aggregation the row appears as `NaN` in `coherence_<run>.csv`
+daily aggregation the row appears as `NaN` in `summary_temporal_coherence_<run>.csv`
 and as `no data` in `ts_report.png`.
 
 ### 75 %-completeness rule (GD §3.4.1)

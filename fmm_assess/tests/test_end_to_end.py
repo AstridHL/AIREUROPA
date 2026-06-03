@@ -163,7 +163,7 @@ def test_pipeline_runs_end_to_end(synthetic_run_dir):
     top_level_files = [
         "per_station_synth_no2_2021.csv",
         "summary_synth_no2_2021.csv",
-        "coherence_synth_no2_2021.csv",
+        "summary_temporal_coherence_synth_no2_2021.csv",
         "run.log",
     ]
     figure_names = [

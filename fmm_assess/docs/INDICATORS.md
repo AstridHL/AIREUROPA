@@ -99,7 +99,7 @@ follows:
   `summary_by_type_<run>.csv` are meaningful. This matches MQOR's
   `calc_longterm_type_stats` policy.
 - **Temporal-coherence MPIs are not partitioned by measurement type**:
-  the 9-cell grid lives in its own `coherence_<run>.csv` (long format:
+  the 9-cell grid lives in its own `summary_temporal_coherence_<run>.csv` (long format:
   `contrast`, `class`, `MPI`, `pass`) and contains the pooled values
   only. A measurement-type split is not emitted by design — the cells
   are already partitioned along the `class ∈ {industry, traffic,
