@@ -60,6 +60,22 @@ the HTML equivalent has the same name with `.html`.
 
 **Reference**: GD §3.6.2 / DTL DeltaToolLight Target diagram.
 
+**Example (NO₂, 2021).**
+
+![Target plot — NO₂, 2021](images/target.png)
+
+In this example, both 90th-percentile MQIs are red — `MQI_short = 1.07`
+and `MQI_long = 1.44` — so neither the short- nor the long-term MQO is
+fulfilled at the worst-decile of stations. The point cloud sits
+**below the y = 0 line** (most dots have `TI_B < 0`), meaning the
+model **under-predicts** at most stations. Errors split roughly
+evenly between R-dominated (left half, `TI_R ≥ TI_σ`) and σ-dominated
+(right half), with a couple of stations drifting outside the disc into
+the lower-right quadrant — high amplitude-error stations to investigate
+first. The side panel summarises β, LV and `U_φ` used in the
+denominator plus the three Complementary Indicators (`TI_B = 0.82`,
+`TI_R = 0.52`, `TI_σ = 0.63`).
+
 ### What it shows
 
 One dot per station on the dimensionless Target diagram. Axes:
@@ -95,6 +111,22 @@ The **grey unit disc** is the MQO-fulfilment zone — points inside have
 ## scatter.png — long-term Scatter plot
 
 **Reference**: GD §3.6.1.
+
+**Example (NO₂, 2021).**
+
+![Scatter plot — NO₂, 2021](images/scatter.png)
+
+Most points fall **below the black 1:1 line**, confirming the
+network-wide under-prediction also seen on the Target plot. About a
+third of the stations sit **outside the lower edge of the blue
+acceptance corridor** (`O − √(1+β²)·U_O(O)`) — this fraction is what
+pushes `MQI_long = 1.44` past the MQO threshold. The corridor widens
+linearly above LV = 20 µg/m³ (`U_O(O) = 0.3·O` once O > LV), so the
+high-end stations would still pass even with sizable absolute errors;
+the failures concentrate at low-to-mid concentrations (10–25 µg/m³).
+The side panel shows the four spatial indicators: `SI_RMSE = 0.88`,
+`SI_B = −0.57`, `SI_R = 0.64`, `SI_σ = −0.23` (all within `|·| ≤ 1`,
+so the network-level SI passes despite the per-station failures).
 
 ### What it shows
 
@@ -132,6 +164,20 @@ four spatial indicators `SI_RMSE`, `SI_B`, `SI_R`, `SI_σ`.
 ## radar.png — Radar plot
 
 **Reference**: de Meij et al., GMD 18 4231 2025.
+
+**Example (NO₂, 2021, 35 stations).**
+
+![Radar plot — NO₂, 2021](images/radar.png)
+
+The blue polygon **crosses the unit circle** on three axes:
+`MQI_YR ≈ 1.44`, `UT-UB ≈ 1.2` and `D-N (T)` (traffic-class day-night
+coherence) ≈ 1.26. These are the three failing MPCs. Everything else
+sits comfortably inside the grey unit disc, indicating that the
+short-term MQI passes for at least 90 % of stations, the temporal MPIs
+are well-bounded, and the spatial complementary MPIs (SI_B, SI_R,
+SI_σ) and most coherence cells are healthy. The headline numbers at
+top-right (`MQI_HD = 1.07`, `MQI_YR = 1.44`, both red) match what the
+Target and Scatter plots report.
 
 ### What it shows
 
@@ -173,6 +219,24 @@ The radar is the **first plot to read after a run completes**.
 ## ts_report.png — Temporal-Spatial Report
 
 **Reference**: GD §9.3 / DTL.
+
+**Example (NO₂, 2021).**
+
+![Temporal-Spatial Report — NO₂, 2021](images/ts_report.png)
+
+This is the most information-dense view in the package, and you can
+read all the headline numbers off the right-hand column. Two rows are
+red: `MQI_short = 1.069` (just above 1, but failing), and `MQI_long =
+1.442` (clearly failing) — the same numbers the Radar and Target plots
+showed. The temporal complementary MPIs (`TI_B`, `TI_R`, `TI_σ`) all
+pass in the green band (`|·| ≤ 1`). The Spatial-gradients group reveals
+two more failures: `MPI_UT_UB = 1.199` and `MPI_UB_RB = 1.036` — the
+model doesn't reproduce concentration **increments** between station
+classes well, even though the overall spatial pattern (`SI_RMSE = 0.88`)
+is fine. In the Temporal-coherence group the only red value is
+`day (tra) = 1.257` — the model misses the day-night cycle at
+**traffic** stations, consistent with NO₂ being NOₓ-emission-driven
+at roadside locations.
 
 ### What it shows
 
@@ -229,6 +293,22 @@ the formula.
 
 **Reference**: GD §9.5.
 
+**Example (NO₂, 2021, 35 stations).**
+
+![Assessment Taylor plot — NO₂, 2021](images/taylor.png)
+
+Most stations cluster in the **lower-left quadrant** of the diagram —
+`σ_M/σ_O < 0.5` (model variability is markedly lower than observed) and
+correlation coefficient `0 < R < 0.7`. The network-mean stats reported
+in the box are consistent: `Stdev = 0.573`, `CC = 0.579`,
+`CRMSE = 0.877`. One outlier station sits high on the y-axis with
+`σ_M/σ_O ≈ 1.9` and `R ≈ 0.4` — an over-active station with low
+correlation, worth flagging. The breakdown table at the bottom shows
+the class composition of the 35 stations (12 UB, 7 RB, 5 SB, 4 UT
+etc.). Compared with the dimensionless target diagram, the Taylor plot
+is best used to spot **dispersion outliers**: stations where the
+model's variance is wildly off, even if the mean is acceptable.
+
 ### What it shows
 
 Quarter-circle Taylor diagram:
@@ -262,6 +342,25 @@ The Taylor plot is **blind to bias** (it uses centred RMSE). Check
 ## scatter_dyneval.png — Dynamic-Evaluation Scatter
 
 **Reference**: GD §9.6.
+
+**Example (NO₂, 2021, 35 stations).**
+
+![Scatter Dynamic Evaluation — NO₂, 2021](images/scatter_dyneval.png)
+
+Three panels for the three temporal contrasts, **dots coloured by
+station type** (background, traffic, industrial). The cross-station
+Pearson correlations are reported top-left of each panel and at top
+right: `R_(W−S) = 0.789`, `R_(Wk−We) = 0.573`, `R_(D−N) = 0.298`. The
+Winter–Summer panel is the strongest — observed and modelled seasonal
+deltas track each other along the 1:1 line, although the model
+systematically under-estimates the contrast (most points below the
+diagonal). The Weekday–Weekend panel shows compressed values on both
+axes (NO₂ has a modest weekly cycle) and a slightly weaker correlation.
+The Day–Night panel is the worst, with `R ≈ 0.3` and a clear pattern of
+**model deltas closer to zero** (vertical compression around the
+x-axis): the model smooths over the diurnal cycle that the
+observations actually carry — consistent with the failing
+`day (tra) = 1.257` value in the TS report.
 
 ### What it shows
 
@@ -302,6 +401,22 @@ station-type legend.
 ## bars.png — Bar plot
 
 **Reference**: GD §9.7.
+
+**Example (NO₂, 2021).**
+
+![Bar plot — Class means, NO₂, 2021](images/bars.png)
+
+Stations are aggregated into the nine area-type × station-type classes
+(UT, UI, UB, RT, RI, RB, ST, SI, SB), with the class size annotated as
+`n=…`. The **grey bars** (observation means) and **red dots** (model
+means) make the under-prediction obvious at a glance: in every class
+the red dot sits **below the grey bar**, often by a factor of 2 or
+more — most dramatically at UT (n=4, obs ≈ 33, mod ≈ 12). The single
+exception is `RI` (n=2), where the model **over-shoots** at ≈ 21 vs
+the observed 17 — a small sample (2 stations) that warrants
+verification. The headline network-mean values in the right margin
+(⟨Obs⟩ = 16.29, ⟨Mod⟩ = 9.61) confirm the systematic under-prediction
+the Target and Scatter plots already flagged.
 
 ### What it shows
 
