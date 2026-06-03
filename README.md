@@ -16,6 +16,7 @@ diagrams in two backends (matplotlib + plotly).
 ## Contents
 
 - [Quickstart](#quickstart)
+- [Demo dataset](#demo-dataset)
 - [Installation](#installation)
 - [Configuration](#configuration)
 - [Inputs and outputs](#inputs-and-outputs)
@@ -46,6 +47,29 @@ A worked example with the bundled demo dataset:
 ```bash
 python -m fmm_assess.cli  # uses the path pinned in cli.py
 ```
+
+---
+
+## Demo dataset
+
+A ready-to-run example is provided in the [`sample_data/`](sample_data/)
+directory. It contains hourly observations and model forecasts for
+**50 European stations, NO₂/O₃/PM₂.₅/PM₁₀, year 2021**, together with
+a pre-configured `startup50_FINAL.ini` and `run_ModCsv_assessment.yaml`.
+No setup beyond installation is needed.
+
+```bash
+cd sample_data
+python -c "
+from fmm_assess.pipeline import run_assessment
+run_assessment('run_ModCsv_assessment.yaml')
+"
+```
+
+Outputs are written to `sample_data/out_no2_aaqd_final/`. See
+[`fmm_assess/docs/SAMPLE_DATA.md`](fmm_assess/docs/SAMPLE_DATA.md) for a
+step-by-step walkthrough of the dataset layout, configuration fields,
+and expected outputs.
 
 ---
 
@@ -113,7 +137,7 @@ out/
 ├── per_station_<run>.csv          one row per station
 ├── summary_<run>.csv              pooled network-level scalars
 ├── summary_by_type_<run>.csv      fixed / indicative split (AAQD Annex VI)
-├── coherence_<run>.csv            3×3 temporal-coherence grid
+├── summary_temporal_coherence_<run>.csv  3×3 temporal-coherence grid
 ├── run.log
 ├── mplotl/                        matplotlib PNGs
 └── pltly/                         plotly HTMLs (interactive)
@@ -148,6 +172,7 @@ The README is intentionally short. Detailed documentation lives in
 
 | Topic | File | What's in it |
 |---|---|---|
+| **Demo dataset** | [`fmm_assess/docs/SAMPLE_DATA.md`](fmm_assess/docs/SAMPLE_DATA.md) | Step-by-step walkthrough of the `sample_data/` directory: dataset layout, startup file, YAML fields, and expected outputs |
 | **Indicator definitions** | [`fmm_assess/docs/INDICATORS.md`](fmm_assess/docs/INDICATORS.md) | Formulas for MQI, TI, SI, MPI; AAQD uncertainty curve; reading guides per indicator; cross-walks to MQOR and IDL DTL with numerical-verification summaries |
 | **Plot reading guide** | [`fmm_assess/docs/PLOTS.md`](fmm_assess/docs/PLOTS.md) | What each of the eight diagrams shows and how to read it; triage workflow for MQO failures; mixed-network rendering details per plot |
 | **Conventions cheat-sheet** | [`fmm_assess/docs/CONVENTIONS.md`](fmm_assess/docs/CONVENTIONS.md) | β usage matrix, σ ddof, sign rules, percentile rule, MPC/MQO criteria, time conventions, reference-implementation alignment |
