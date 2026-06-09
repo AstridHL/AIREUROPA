@@ -204,7 +204,7 @@ FAIRMODE Guidance Document and this tool:
 
 @software{fmm_assess,
   title  = {fmm_assess: FAIRMODE Modelling-Assessment Evaluation Tool},
-  author = {Pisoni, E. and contributors},
+  author = {Pisoni E., Marioni M., Thunis P., Cuvelier K, De Marchi D., and contributors},
   year   = {2026},
   url    = {https://code.europa.eu/jrcairqualitymodelling/deltatool-assessment}
 }
