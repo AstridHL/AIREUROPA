@@ -10,7 +10,7 @@ aggregations:
   - short
   - long
 
-# AAQD vs CEN switch — see Tech Spec §5.
+# AAQD - see Tech Spec §5.
 uncertainty_def: aaqd        # aaqd 
 measurement_type: fixed     # fixed | indicative   (selects β row)
 
