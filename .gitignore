@@ -1,2 +1,4 @@
 other_stuff/
 .spyproject/
+.ipynb_checkpoints/
+__pycache__/

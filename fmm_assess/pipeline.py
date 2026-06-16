@@ -33,21 +33,15 @@ from fmm_assess.plots.timeseries      import plot_timeseries
 
 # Plotly counterparts live in the SAME module as the matplotlib functions
 # above (one file per figure, two functions: `plot_<name>` and
-# `plot_<name>_plotly`). The plotly imports are wrapped in a try/except so
-# the pipeline still works if plotly isn't installed — it just skips the
-# pltly/ output.
-try:
-    from fmm_assess.plots.radar           import plot_radar_plotly
-    from fmm_assess.plots.target          import plot_target_plotly
-    from fmm_assess.plots.ts_report       import plot_ts_report_plotly
-    from fmm_assess.plots.scatter         import plot_scatter_plotly
-    from fmm_assess.plots.taylor          import plot_taylor_plotly
-    from fmm_assess.plots.scatter_dyneval import plot_scatter_dyneval_plotly
-    from fmm_assess.plots.bars            import plot_bars_plotly
-    from fmm_assess.plots.timeseries      import plot_timeseries_plotly
-    _PLOTLY_AVAILABLE = True
-except ImportError:
-    _PLOTLY_AVAILABLE = False
+# `plot_<name>_plotly`). plotly is a hard dependency of the package.
+from fmm_assess.plots.radar           import plot_radar_plotly
+from fmm_assess.plots.target          import plot_target_plotly
+from fmm_assess.plots.ts_report       import plot_ts_report_plotly
+from fmm_assess.plots.scatter         import plot_scatter_plotly
+from fmm_assess.plots.taylor          import plot_taylor_plotly
+from fmm_assess.plots.scatter_dyneval import plot_scatter_dyneval_plotly
+from fmm_assess.plots.bars            import plot_bars_plotly
+from fmm_assess.plots.timeseries      import plot_timeseries_plotly
 
 
 logger = logging.getLogger(__name__)
@@ -498,65 +492,58 @@ def run_assessment(config_path: str | Path) -> Results:
                      params_long_by_type=params_long_by_type,
                      agg_by_type=agg_by_type)
     _save_fig(fig, out_dir, "radar", formats, dpi)
-    if _PLOTLY_AVAILABLE:
-        fig_plotly = plot_radar_plotly(per_station, agg, cfg.pollutant, cfg.year,
-                                       cfg.uncertainty_def, params_short, params_long,
-                                       params_short_by_type=params_short_by_type,
-                                       params_long_by_type=params_long_by_type,
-                                       agg_by_type=agg_by_type)
-        _save_fig_plotly(fig_plotly, out_dir, "radar", formats, dpi)
+    fig_plotly = plot_radar_plotly(per_station, agg, cfg.pollutant, cfg.year,
+                                   cfg.uncertainty_def, params_short, params_long,
+                                   params_short_by_type=params_short_by_type,
+                                   params_long_by_type=params_long_by_type,
+                                   agg_by_type=agg_by_type)
+    _save_fig_plotly(fig_plotly, out_dir, "radar", formats, dpi)
 
     fig = plot_target(per_station, agg, cfg.pollutant, cfg.year,
                       cfg.uncertainty_def, params_short,
                       params_short_by_type=params_short_by_type)
     _save_fig(fig, out_dir, "target", formats, dpi)
-    if _PLOTLY_AVAILABLE:
-        fig_plotly = plot_target_plotly(per_station, agg, cfg.pollutant, cfg.year,
-                                        cfg.uncertainty_def, params_short,
-                                        params_short_by_type=params_short_by_type)
-        _save_fig_plotly(fig_plotly, out_dir, "target", formats, dpi)
+    fig_plotly = plot_target_plotly(per_station, agg, cfg.pollutant, cfg.year,
+                                    cfg.uncertainty_def, params_short,
+                                    params_short_by_type=params_short_by_type)
+    _save_fig_plotly(fig_plotly, out_dir, "target", formats, dpi)
 
     fig = plot_ts_report(per_station, agg, cfg.pollutant, cfg.year,
                          cfg.uncertainty_def,
                          agg_by_type=agg_by_type)
     _save_fig(fig, out_dir, "ts_report", formats, dpi)
-    if _PLOTLY_AVAILABLE:
-        fig_plotly = plot_ts_report_plotly(per_station, agg, cfg.pollutant,
-                                           cfg.year, cfg.uncertainty_def,
-                                           agg_by_type=agg_by_type)
-        _save_fig_plotly(fig_plotly, out_dir, "ts_report", formats, dpi)
+    fig_plotly = plot_ts_report_plotly(per_station, agg, cfg.pollutant,
+                                       cfg.year, cfg.uncertainty_def,
+                                       agg_by_type=agg_by_type)
+    _save_fig_plotly(fig_plotly, out_dir, "ts_report", formats, dpi)
 
     fig = plot_scatter(per_station, agg, params_long, cfg.pollutant,
                        cfg.year, cfg.uncertainty_def,
                        params_long_by_type=params_long_by_type,
                        agg_by_type=agg_by_type)
     _save_fig(fig, out_dir, "scatter", formats, dpi)
-    if _PLOTLY_AVAILABLE:
-        fig_plotly = plot_scatter_plotly(per_station, agg, params_long, cfg.pollutant,
-                                         cfg.year, cfg.uncertainty_def,
-                                         params_long_by_type=params_long_by_type,
-                                         agg_by_type=agg_by_type)
-        _save_fig_plotly(fig_plotly, out_dir, "scatter", formats, dpi)
+    fig_plotly = plot_scatter_plotly(per_station, agg, params_long, cfg.pollutant,
+                                     cfg.year, cfg.uncertainty_def,
+                                     params_long_by_type=params_long_by_type,
+                                     agg_by_type=agg_by_type)
+    _save_fig_plotly(fig_plotly, out_dir, "scatter", formats, dpi)
 
     fig = plot_taylor(per_station, agg, cfg.pollutant, cfg.year)
     _save_fig(fig, out_dir, "taylor", formats, dpi)
-    if _PLOTLY_AVAILABLE:
-        fig_plotly = plot_taylor_plotly(per_station, agg, cfg.pollutant, cfg.year)
-        _save_fig_plotly(fig_plotly, out_dir, "taylor", formats, dpi)
+    fig_plotly = plot_taylor_plotly(per_station, agg, cfg.pollutant, cfg.year)
+    _save_fig_plotly(fig_plotly, out_dir, "taylor", formats, dpi)
 
     fig = plot_scatter_dyneval(per_station, cfg.pollutant, cfg.year,
                                is_short_hourly)
     _save_fig(fig, out_dir, "scatter_dyneval", formats, dpi)
-    if _PLOTLY_AVAILABLE:
-        fig_plotly = plot_scatter_dyneval_plotly(per_station, cfg.pollutant,
-                                                 cfg.year, is_short_hourly)
-        _save_fig_plotly(fig_plotly, out_dir, "scatter_dyneval", formats, dpi)
+    fig_plotly = plot_scatter_dyneval_plotly(per_station, cfg.pollutant,
+                                             cfg.year, is_short_hourly)
+    _save_fig_plotly(fig_plotly, out_dir, "scatter_dyneval", formats, dpi)
 
     fig = plot_bars(per_station, cfg.pollutant, cfg.year)
     _save_fig(fig, out_dir, "bars", formats, dpi)
-    if _PLOTLY_AVAILABLE:
-        fig_plotly = plot_bars_plotly(per_station, cfg.pollutant, cfg.year)
-        _save_fig_plotly(fig_plotly, out_dir, "bars", formats, dpi)
+    fig_plotly = plot_bars_plotly(per_station, cfg.pollutant, cfg.year)
+    _save_fig_plotly(fig_plotly, out_dir, "bars", formats, dpi)
 
     # Time series: one per requested station code.
     for code in cfg.timeseries.stations:
@@ -568,13 +555,12 @@ def run_assessment(config_path: str | Path) -> Results:
             cfg.pollutant, cfg.year, cfg.timeseries.show_obs,
         )
         _save_fig(fig, out_dir, f"timeseries_{code}", formats, dpi)
-        if _PLOTLY_AVAILABLE:
-            fig_plotly = plot_timeseries_plotly(
-                code, obs_hourly[code], mod_hourly[code],
-                cfg.pollutant, cfg.year, cfg.timeseries.show_obs,
-            )
-            _save_fig_plotly(fig_plotly, out_dir, f"timeseries_{code}",
-                             formats, dpi)
+        fig_plotly = plot_timeseries_plotly(
+            code, obs_hourly[code], mod_hourly[code],
+            cfg.pollutant, cfg.year, cfg.timeseries.show_obs,
+        )
+        _save_fig_plotly(fig_plotly, out_dir, f"timeseries_{code}",
+                         formats, dpi)
 
     # Close all figures so Spyder's Plots pane doesn't accumulate.
     import matplotlib.pyplot as plt
