@@ -598,7 +598,7 @@ _PL_TYPE_COLOURS   = {
 }
 _PL_LAYOUT_DEFAULTS = dict(
     template="plotly_white",
-    font=dict(family="Arial, Helvetica, sans-serif", size=12),
+    font=dict(family="Arial, Helvetica, sans-serif", size=15),
     margin=dict(l=60, r=240, t=70, b=60),
     showlegend=False,
 )
@@ -688,7 +688,7 @@ def plot_taylor_plotly(
         fig.add_annotation(
             x=(r_max + 0.06) * np.cos(ang),
             y=(r_max + 0.06) * np.sin(ang),
-            text=f"{c:g}", showarrow=False, font=dict(size=10),
+            text=f"{c:g}", showarrow=False, font=dict(size=13),
             xanchor="left" if np.cos(ang) > 0.1 else "center",
         )
     # "Cor-Coef" italic label on the upper-right outer arc.
@@ -697,7 +697,7 @@ def plot_taylor_plotly(
         x=(r_max + 0.30) * np.cos(ang_label),
         y=(r_max + 0.30) * np.sin(ang_label),
         text="<i>Cor-Coef</i>",
-        showarrow=False, font=dict(size=11),
+        showarrow=False, font=dict(size=14),
         textangle=-(np.degrees(ang_label) - 90),
         xanchor="center", yanchor="middle",
     )
@@ -793,8 +793,11 @@ def plot_taylor_plotly(
                      tickvals=tick_vals,
                      showgrid=False, zeroline=False,
                      scaleanchor="y", scaleratio=1)
+    # No y-axis title: it duplicates the x-axis title and the vertical text
+    # collides with the left-hand metadata/stats panel. The x-axis title
+    # alone labels the normalised-stdev scale (both axes share it).
     fig.update_yaxes(range=[-0.02 * r_max, r_max * 1.10],
-                     title="StdevM / StdevO",
+                     title="",
                      tickvals=tick_vals,
                      showgrid=False, zeroline=False)
 
@@ -827,10 +830,10 @@ def plot_taylor_plotly(
 
     fig.add_annotation(x=-0.16, y=0.96, xref="paper", yref="paper",
                        text=f"<b>Species:</b> {pollutant}",
-                       showarrow=False, xanchor="left", font=dict(size=11))
+                       showarrow=False, xanchor="left", font=dict(size=14))
     fig.add_annotation(x=-0.16, y=0.90, xref="paper", yref="paper",
                        text=f"<b>Period:</b> {year}",
-                       showarrow=False, xanchor="left", font=dict(size=11))
+                       showarrow=False, xanchor="left", font=dict(size=14))
 
     if mixed:
         # Stats footer with twin rows. The shape-key legend is supplied
@@ -847,7 +850,7 @@ def plot_taylor_plotly(
         fig.add_annotation(
             x=-0.16, y=0.40, xref="paper", yref="paper",
             text=stats_html,
-            showarrow=False, xanchor="left", font=dict(size=11),
+            showarrow=False, xanchor="left", font=dict(size=14),
             align="left",
             bgcolor="#f4f8fc", bordercolor="#bcd0e2",
         )
@@ -858,7 +861,7 @@ def plot_taylor_plotly(
                   f"<span style='font-family:monospace'>"
                   f"{med_sigma:.3f}  {med_R:.3f}  {med_crmse_n:.3f}</span>"
                   f"<br><span style='color:{_PL_DOT_RED}'>●</span> stations"),
-            showarrow=False, xanchor="left", font=dict(size=11),
+            showarrow=False, xanchor="left", font=dict(size=14),
             align="left",
             bgcolor="#f4f8fc", bordercolor="#bcd0e2",
         )
@@ -878,18 +881,18 @@ def plot_taylor_plotly(
                     x=0.005, y=y_row, xref="paper", yref="paper",
                     text=f"<i>{label}</i>",
                     showarrow=False, xanchor="left",
-                    font=dict(size=10, color="#444444"),
+                    font=dict(size=13, color="#444444"),
                 )
         for xp, hdr, vf, vi in zip(x_pos, header_parts, fix_parts, ind_parts):
             fig.add_annotation(x=xp, y=-0.13, xref="paper", yref="paper",
                                text=hdr, showarrow=False, xanchor="center",
-                               font=dict(size=10))
+                               font=dict(size=13))
             fig.add_annotation(x=xp, y=-0.18, xref="paper", yref="paper",
                                text=vf, showarrow=False, xanchor="center",
-                               font=dict(size=10, family="monospace"))
+                               font=dict(size=13, family="monospace"))
             fig.add_annotation(x=xp, y=-0.23, xref="paper", yref="paper",
                                text=vi, showarrow=False, xanchor="center",
-                               font=dict(size=10, family="monospace"))
+                               font=dict(size=13, family="monospace"))
         # Underline between header and the value rows.
         fig.add_shape(type="line",
                       x0=0.02, x1=0.98, y0=-0.155, y1=-0.155,
@@ -902,7 +905,7 @@ def plot_taylor_plotly(
         for xp, txt in zip(x_pos, parts):
             fig.add_annotation(x=xp, y=-0.15, xref="paper", yref="paper",
                                text=txt, showarrow=False, xanchor="center",
-                               font=dict(size=10))
+                               font=dict(size=13))
         # Faint underline between header and value rows of the count table.
         fig.add_shape(type="line",
                       x0=0.02, x1=0.98, y0=-0.165, y1=-0.165,
@@ -911,14 +914,14 @@ def plot_taylor_plotly(
 
     fig.update_layout(
         title=dict(text="ASSESSMENT TAYLOR PLOT", x=0.5, xanchor="center",
-                   font=dict(size=14)),
+                   font=dict(size=16)),
         width=1100, height=(820 if mixed else 750),
         margin=dict(l=260, r=60, t=60, b=(140 if mixed else 100)),
         template="plotly_white",
         showlegend=mixed,
         legend=dict(x=0.98, y=0.98, xanchor="right", yanchor="top",
                     bgcolor="white", bordercolor="#cccccc", borderwidth=0.5,
-                    font=dict(size=10)),
-        font=dict(family="Arial, Helvetica, sans-serif", size=12),
+                    font=dict(size=13)),
+        font=dict(family="Arial, Helvetica, sans-serif", size=15),
     )
     return fig

@@ -668,7 +668,7 @@ _PL_TYPE_COLOURS   = {
 }
 _PL_LAYOUT_DEFAULTS = dict(
     template="plotly_white",
-    font=dict(family="Arial, Helvetica, sans-serif", size=12),
+    font=dict(family="Arial, Helvetica, sans-serif", size=15),
     margin=dict(l=60, r=240, t=70, b=60),
     showlegend=False,
 )
@@ -950,7 +950,7 @@ def plot_ts_report_plotly(
             fig.add_annotation(
                 x=0.0, y=y, xref="x", yref="y",
                 text="no data", showarrow=False,
-                xanchor="left", font=dict(size=9),
+                xanchor="left", font=dict(size=12),
             )
         elif len(finite) >= 15:
             # Tukey-style box: whiskers min..max, rect q25..q75, median line.
@@ -1012,7 +1012,7 @@ def plot_ts_report_plotly(
                 xref="x", yref="y",
                 text=f"<b>{right_value:.3f}</b>",
                 showarrow=False, xanchor="left",
-                font=dict(family="monospace", color=colour, size=11),
+                font=dict(family="monospace", color=colour, size=14),
             )
         else:
             fig.add_annotation(
@@ -1020,7 +1020,7 @@ def plot_ts_report_plotly(
                 xref="x", yref="y",
                 text="N/A",
                 showarrow=False, xanchor="left",
-                font=dict(family="monospace", color=GREY, size=11),
+                font=dict(family="monospace", color=GREY, size=14),
             )
 
     # ---- Group separators + titles (purely cosmetic) -------------------
@@ -1040,12 +1040,28 @@ def plot_ts_report_plotly(
                 line=dict(color="#888888", width=0.7, dash="dash"),
                 layer="below",
             )
+        # Long "Additional indicators: ..." titles overrun rightward across
+        # the plotted glyphs and the reference lines. Break them after the
+        # colon so the qualifier drops to a second line, keeping the header
+        # narrow and inside the left clear zone. Two-line headers use a
+        # slightly smaller font and a small upward nudge so the block stays
+        # clear of both the separator above and the top data row below.
+        title_txt = grp["title"]
+        if ": " in title_txt:
+            head, qualifier = title_txt.split(": ", 1)
+            title_html = f"<b>{head}:<br>{qualifier}</b>"
+            title_size = 12
+            title_y = grp["y_title"] + 0.12
+        else:
+            title_html = f"<b>{title_txt}</b>"
+            title_size = 14
+            title_y = grp["y_title"]
         fig.add_annotation(
-            x=title_x, y=grp["y_title"],
+            x=title_x, y=title_y,
             xref="x", yref="y",
-            text=f"<b>{grp['title']}</b>",
+            text=title_html,
             showarrow=False, xanchor="left", yanchor="middle",
-            font=dict(size=11, color="#1f1f1f",
+            font=dict(size=title_size, color="#1f1f1f",
                       family="Arial, Helvetica, sans-serif"),
         )
 
@@ -1079,7 +1095,7 @@ def plot_ts_report_plotly(
         width=1100, height=max(500, 32 * layout_units + 120),
         margin=dict(l=120, r=80, t=70, b=60),
         template="plotly_white", showlegend=mixed,
-        font=dict(family="Arial, Helvetica, sans-serif", size=11),
+        font=dict(family="Arial, Helvetica, sans-serif", size=14),
     )
 
     # Legend dummies in mixed mode (so the colour key is visible).

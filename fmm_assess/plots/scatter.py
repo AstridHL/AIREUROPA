@@ -232,6 +232,8 @@ def plot_scatter(
     ax.set_aspect("equal", adjustable="box")
     ax.set_xlabel("observed concentrations", fontsize=13)
     ax.set_ylabel("modelled concentrations", fontsize=13)
+    ax.set_title(f"Scatter — {pollutant} {year}", fontsize=13,
+                 fontweight="bold", pad=12)
     for spine in ax.spines.values():
         spine.set_visible(False)
 
@@ -399,7 +401,7 @@ _PL_MTYPE_COLOURS  = {
 }
 _PL_LAYOUT_DEFAULTS = dict(
     template="plotly_white",
-    font=dict(family="Arial, Helvetica, sans-serif", size=12),
+    font=dict(family="Arial, Helvetica, sans-serif", size=15),
     margin=dict(l=60, r=240, t=70, b=60),
     showlegend=False,
 )
@@ -623,5 +625,5 @@ def _pl_add_side_panel(fig, agg, pollutant, year, uncertainty_def, params_long,
             xref="paper", yref="paper",
             xanchor="left", yanchor="top",
             text=text, showarrow=False,
-            align="left", font=dict(size=11),
+            align="left", font=dict(size=14),
         )

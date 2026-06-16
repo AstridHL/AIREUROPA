@@ -455,8 +455,15 @@ def plot_radar(
 
     fig = plt.figure(figsize=(11.0, 8.0))
     # Polar axes occupy the left ~65 % of the canvas; the side panel uses
-    # the remaining ~30 % (mirroring target.py / scatter.py).
-    ax = fig.add_axes([0.04, 0.06, 0.62, 0.88], polar=True)
+    # the remaining ~30 % (mirroring target.py / scatter.py). The top is
+    # pulled down a little to leave clear room for the title above the
+    # MQI_HD spoke label.
+    ax = fig.add_axes([0.04, 0.05, 0.62, 0.83], polar=True)
+
+    # Title centred over the polar axes (not the whole figure; the right
+    # side carries the side panel).
+    fig.text(0.35, 0.975, f"Radar — {pollutant} {year}",
+             ha="center", va="top", fontsize=14, fontweight="bold")
 
     # ---- MPC-fulfilment disc (|indicator| ≤ 1) -------------------------
     theta = np.linspace(0, 2 * np.pi, 360)
@@ -540,7 +547,7 @@ _PL_TYPE_COLOURS   = {
 }
 _PL_LAYOUT_DEFAULTS = dict(
     template="plotly_white",
-    font=dict(family="Arial, Helvetica, sans-serif", size=12),
+    font=dict(family="Arial, Helvetica, sans-serif", size=15),
     margin=dict(l=60, r=240, t=70, b=60),
     showlegend=False,
 )
@@ -673,15 +680,42 @@ def plot_radar_plotly(
 
     fig = go.Figure()
 
-    # ---- MPC-fulfilment unit disc (filled, plus thin black edge at r=1) -
-    # We draw it as a filled scatterpolar with constant r=1 around the circle.
+    # ---- MPC-fulfilment unit disc + light-grey polar grid ---------------
+    # Plotly axis gridlines render *under* traces, so the grey disc fill
+    # hides them. To match the matplotlib version we disable the axis grid
+    # (see update_polars below) and draw the grid explicitly here — on top of
+    # the disc but beneath the data polygon: radial spokes to the rim, a 0.5
+    # ring, then the black criterion ring at r = 1.
     theta_disc = np.linspace(0, 360, 181)
+    _GRID_GREY = "#d9d9d9"
+    # (a) grey fulfilment disc (r <= 1), no visible edge.
     fig.add_trace(go.Scatterpolar(
         r=[1.0] * len(theta_disc), theta=theta_disc,
-        mode="lines",
+        mode="lines", line=dict(width=0),
+        fill="toself", fillcolor="rgba(236, 236, 236, 0.85)",
+        hoverinfo="skip", showlegend=False,
+    ))
+    # (b) radial spokes, centre -> rim, one per indicator axis.
+    spoke_r: list = []
+    spoke_t: list = []
+    for _a in angles_deg:
+        spoke_r += [0.0, r_max, None]
+        spoke_t += [float(_a), float(_a), None]
+    fig.add_trace(go.Scatterpolar(
+        r=spoke_r, theta=spoke_t, mode="lines",
+        line=dict(color=_GRID_GREY, width=0.8),
+        hoverinfo="skip", showlegend=False,
+    ))
+    # (c) light-grey ring at r = 0.5 (the r = 1 ring is the black criterion).
+    fig.add_trace(go.Scatterpolar(
+        r=[0.5] * len(theta_disc), theta=theta_disc, mode="lines",
+        line=dict(color=_GRID_GREY, width=0.8),
+        hoverinfo="skip", showlegend=False,
+    ))
+    # (d) black criterion ring at r = 1, drawn over the grid spokes.
+    fig.add_trace(go.Scatterpolar(
+        r=[1.0] * len(theta_disc), theta=theta_disc, mode="lines",
         line=dict(color="black", width=1.2),
-        fill="toself",
-        fillcolor="rgba(236, 236, 236, 0.85)",
         hoverinfo="skip", showlegend=False,
     ))
 
@@ -743,6 +777,23 @@ def plot_radar_plotly(
             showlegend=False,
         ))
 
+    # ---- Radial scale labels ("0.5", "1.0") -----------------------------
+    # Drawn as a text trace (not axis tick labels) so "1.0" can sit just
+    # inside the criterion circle instead of being bisected by it. Placed on
+    # the top (MQI_HD) radial, nudged a few degrees toward UB-RB so the spoke
+    # line doesn't run through the digits — matching the matplotlib version's
+    # set_rlabel_position(90).
+    _rlabel_theta = (angles_deg[0] - 6.0) % 360.0
+    fig.add_trace(go.Scatterpolar(
+        r=[0.5, 0.92],
+        theta=[_rlabel_theta, _rlabel_theta],
+        mode="text",
+        text=["0.5", "1.0"],
+        textfont=dict(size=13, color="#555555"),
+        textposition="middle center",
+        hoverinfo="skip", showlegend=False, cliponaxis=False,
+    ))
+
     # ---- Polar axes config ----------------------------------------------
     # Match matplotlib: clockwise, MQI_HD at top, indicator labels at each
     # spoke (matplotlib calls ax.set_xticklabels(_LABELS)). We configure
@@ -756,8 +807,14 @@ def plot_radar_plotly(
             tickmode="array",
             tickvals=[0.5, 1.0],
             ticktext=["0.5", "1.0"],
-            tickfont=dict(size=10, color="#555555"),
+            # Auto tick labels are hidden: the "1.0" tick falls exactly on the
+            # black criterion circle and gets bisected by it. The labels are
+            # redrawn just below as a text trace, with "1.0" nudged inside the
+            # circle. Gridlines (tickvals) are kept.
+            showticklabels=False,
+            tickfont=dict(size=13, color="#555555"),
             showline=False,
+            showgrid=False,
             gridcolor="#dddddd",
             gridwidth=0.8,
             angle=90,
@@ -769,7 +826,8 @@ def plot_radar_plotly(
             tickmode="array",
             tickvals=list(angles_deg),
             ticktext=labels,
-            tickfont=dict(size=10),
+            tickfont=dict(size=13),
+            showgrid=False,
             gridcolor="#dddddd",
             gridwidth=0.8,
             # Outer ring (spine): thin black, matching the matplotlib
@@ -784,19 +842,22 @@ def plot_radar_plotly(
                     params_short_by_type, params_long_by_type)
 
     # ---- Layout ---------------------------------------------------------
-    # No top title — labels at the top of the radar serve that role,
-    # mirroring the matplotlib version which calls fig.add_axes() without
-    # a suptitle.
+    # Title centred over the polar plot (left ~78 % of the canvas), not the
+    # whole figure (the right side carries the side panel).
     fig.update_layout(
-        width=1200, height=820,
-        margin=dict(l=80, r=280, t=40, b=40),
+        title=dict(text=f"Radar — {pollutant} {year}",
+                   x=0.39, xref="paper", xanchor="center",
+                   y=0.99, yref="paper", yanchor="bottom",
+                   font=dict(size=18, color="#1f1f1f")),
+        width=1120, height=820,
+        margin=dict(l=40, r=210, t=70, b=30),
         template="plotly_white",
         showlegend=False,
-        font=dict(family="Arial, Helvetica, sans-serif", size=11),
+        font=dict(family="Arial, Helvetica, sans-serif", size=14),
         # Push the polar axes into the left ~65 % of the canvas; the
         # remaining ~30 % carries the side panel — matching the
         # ax = fig.add_axes([0.04, 0.06, 0.62, 0.88]) of the mpl version.
-        polar=dict(domain=dict(x=[0.0, 0.66], y=[0.05, 0.97])),
+        polar=dict(domain=dict(x=[0.0, 0.78], y=[0.03, 0.92])),
     )
     return fig
 
@@ -894,17 +955,17 @@ def _pl_add_side_panel(fig, agg, pollutant, year, uncertainty_def,
     # Headers use a slightly tighter step (consistent with matplotlib's
     # line * 1.05 inside the header block).
     y = 0.96
-    gap = 0.034
+    gap = 0.040
     for text, size, is_header in entries:
         if text == "":
             y -= gap * 0.5    # smaller gap for blank separator
             continue
         fig.add_annotation(
-            x=1.04, y=y,
+            x=0.92, y=y,
             xref="paper", yref="paper",
             xanchor="left", yanchor="top",
             text=text, showarrow=False,
             align="left",
-            font=dict(size=size),
+            font=dict(size=size + 3),
         )
         y -= gap if not is_header else gap * 1.0

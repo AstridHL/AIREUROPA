@@ -244,6 +244,8 @@ def plot_target(
     # ---- Axis labels (no top title; metadata lives in the side panel) --
     ax.set_xlabel(r"TI$_{\rm CRMSE}$", fontsize=12)
     ax.set_ylabel(r"TI$_{\rm BIAS}$",  fontsize=12)
+    ax.set_title(f"Target — {pollutant} {year}", fontsize=13,
+                 fontweight="bold", pad=12)
     ax.set_xticks([-2, -1, 0, 1, 2])
     ax.set_yticks([-2, -1, 0, 1, 2])
     for spine in ax.spines.values():
@@ -428,7 +430,7 @@ _PL_MTYPE_COLOURS = {
 }
 _PL_LAYOUT_DEFAULTS = dict(
     template="plotly_white",
-    font=dict(family="Arial, Helvetica, sans-serif", size=12),
+    font=dict(family="Arial, Helvetica, sans-serif", size=15),
     margin=dict(l=60, r=240, t=70, b=60),
     showlegend=False,
 )
@@ -536,7 +538,7 @@ def plot_target_plotly(
         (-1.80,  0.15, "TI<sub>R</sub> ≥ TI<sub>SD</sub>",    "left"),
     ]:
         fig.add_annotation(x=x, y=y, text=txt, showarrow=False,
-                           font=dict(size=11), xanchor=align)
+                           font=dict(size=14), xanchor=align)
 
     # Axes — match the matplotlib reference: ticks at integer steps, black
     # rectangular frame around the plot area, axis-cross lines at x=0/y=0,
@@ -574,6 +576,9 @@ def plot_target_plotly(
             xanchor="left", x=0.0,
         )
     fig.update_layout(
+        title=dict(text=f"Target — {pollutant} {year}",
+                   x=0.5, xref="paper", xanchor="center",
+                   font=dict(size=18, color="#1f1f1f")),
         width=1000, height=720,
         **layout_kw,
     )
@@ -659,5 +664,5 @@ def _pl_add_side_panel(fig, agg, pollutant, year, uncertainty_def, params_short,
             xref="paper", yref="paper",
             xanchor="left", yanchor="top",
             text=text, showarrow=False,
-            align="left", font=dict(size=11),
+            align="left", font=dict(size=14),
         )
