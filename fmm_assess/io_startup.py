@@ -77,8 +77,12 @@ class Startup:
 
 
 def _parse_gmtlag(s: str) -> int:
-    """Parse 'GMT+1' / 'GMT-5' / 'GMT0' into signed integer hours."""
-    s = s.strip().upper().replace("GMT", "")
+    """Parse 'GMT+1' / 'UTC+1' / 'GMT-5' / 'GMT0' into signed integer hours.
+
+    Both the 'GMT' and 'UTC' prefixes are accepted (some startup.ini files
+    write the offset as e.g. 'UTC+1'); they denote the same signed lag.
+    """
+    s = s.strip().upper().replace("GMT", "").replace("UTC", "").strip()
     if s in ("", "0", "+0", "-0"):
         return 0
     return int(s)
