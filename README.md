@@ -23,6 +23,7 @@ diagrams in two backends (matplotlib + plotly).
 - [Testing](#testing)
 - [Documentation](#documentation)
 - [How to cite](#how-to-cite)
+- [Acknowledgements](#acknowledgements)
 - [License and contact](#license-and-contact)
 
 ---
@@ -209,6 +210,16 @@ FAIRMODE Guidance Document and this tool:
   url    = {https://code.europa.eu/jrcairqualitymodelling/deltatool-assessment}
 }
 ```
+
+---
+
+## Acknowledgements
+
+Parts of this codebase (implementation, refactoring, and documentation)
+were prepared with the assistance of AI coding tools (large language
+models). All AI-assisted contributions were reviewed by the authors and
+validated through the test suite and against the reference
+implementations (IDL DeltaToolLight and the `mqor` R package).
 
 ---
 
