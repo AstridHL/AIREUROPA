@@ -202,20 +202,35 @@ def _write_per_station_csv(per_station, path: Path, agg=None):
     pd.DataFrame(rows).to_csv(path, index=False, float_format="%.6g")
 
 
+def _pass_or_blank(value, passed):
+    """Pass/fail verdict only when the indicator value is finite.
+
+    A NaN indicator cannot be computed (e.g. a short-only pollutant has no
+    long-term MQI/SI, a long-only pollutant has no short-term MQI/TI), so it
+    has no PASS/FAIL verdict — return ``None`` and let the CSV writer leave
+    the cell empty rather than reporting a spurious FAIL.
+    """
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    return passed if np.isfinite(v) else None
+
+
 def _write_summary_csv(agg: AggregateResult, run_id: str, path: Path):
     pd.DataFrame([{
         "run_id": run_id, "n_stations": agg.n_stations,
-        "MQI_short_p90": agg.MQI_short_p90, "MQO_short_pass": agg.MQO_short_pass,
-        "MQI_long_p90":  agg.MQI_long_p90,  "MQO_long_pass":  agg.MQO_long_pass,
-        "TI_B_p90":      agg.TI_B_p90,      "TI_B_pass":      agg.TI_B_pass,
-        "TI_R_p90":      agg.TI_R_p90,      "TI_R_pass":      agg.TI_R_pass,
-        "TI_sigma_p90":  agg.TI_sigma_p90,  "TI_sigma_pass":  agg.TI_sigma_pass,
-        "SI_RMSE":       agg.SI_RMSE,       "SI_RMSE_pass":   agg.SI_RMSE_pass,
-        "SI_B":          agg.SI_B,          "SI_B_pass":      agg.SI_B_pass,
-        "SI_R":          agg.SI_R,          "SI_R_pass":      agg.SI_R_pass,
-        "SI_sigma":      agg.SI_sigma,      "SI_sigma_pass":  agg.SI_sigma_pass,
-        "MPI_UB_RB":     agg.MPI_UB_RB,     "MPI_UB_RB_pass": agg.MPI_UB_RB_pass,
-        "MPI_UT_UB":     agg.MPI_UT_UB,     "MPI_UT_UB_pass": agg.MPI_UT_UB_pass,
+        "MQI_short_p90": agg.MQI_short_p90, "MQO_short_pass": _pass_or_blank(agg.MQI_short_p90, agg.MQO_short_pass),
+        "MQI_long_p90":  agg.MQI_long_p90,  "MQO_long_pass":  _pass_or_blank(agg.MQI_long_p90,  agg.MQO_long_pass),
+        "TI_B_p90":      agg.TI_B_p90,      "TI_B_pass":      _pass_or_blank(agg.TI_B_p90,      agg.TI_B_pass),
+        "TI_R_p90":      agg.TI_R_p90,      "TI_R_pass":      _pass_or_blank(agg.TI_R_p90,      agg.TI_R_pass),
+        "TI_sigma_p90":  agg.TI_sigma_p90,  "TI_sigma_pass":  _pass_or_blank(agg.TI_sigma_p90,  agg.TI_sigma_pass),
+        "SI_RMSE":       agg.SI_RMSE,       "SI_RMSE_pass":   _pass_or_blank(agg.SI_RMSE,       agg.SI_RMSE_pass),
+        "SI_B":          agg.SI_B,          "SI_B_pass":      _pass_or_blank(agg.SI_B,          agg.SI_B_pass),
+        "SI_R":          agg.SI_R,          "SI_R_pass":      _pass_or_blank(agg.SI_R,          agg.SI_R_pass),
+        "SI_sigma":      agg.SI_sigma,      "SI_sigma_pass":  _pass_or_blank(agg.SI_sigma,      agg.SI_sigma_pass),
+        "MPI_UB_RB":     agg.MPI_UB_RB,     "MPI_UB_RB_pass": _pass_or_blank(agg.MPI_UB_RB,     agg.MPI_UB_RB_pass),
+        "MPI_UT_UB":     agg.MPI_UT_UB,     "MPI_UT_UB_pass": _pass_or_blank(agg.MPI_UT_UB,     agg.MPI_UT_UB_pass),
     }]).to_csv(path, index=False, float_format="%.6g")
 
 
@@ -248,17 +263,17 @@ def _write_summary_by_type_csv(
             "run_id": run_id,
             "measurement_type": mtype,
             "n_stations": agg.n_stations,
-            "MQI_short_p90": agg.MQI_short_p90, "MQO_short_pass": agg.MQO_short_pass,
-            "MQI_long_p90":  agg.MQI_long_p90,  "MQO_long_pass":  agg.MQO_long_pass,
-            "TI_B_p90":      agg.TI_B_p90,      "TI_B_pass":      agg.TI_B_pass,
-            "TI_R_p90":      agg.TI_R_p90,      "TI_R_pass":      agg.TI_R_pass,
-            "TI_sigma_p90":  agg.TI_sigma_p90,  "TI_sigma_pass":  agg.TI_sigma_pass,
-            "SI_RMSE":       agg.SI_RMSE,       "SI_RMSE_pass":   agg.SI_RMSE_pass,
-            "SI_B":          agg.SI_B,          "SI_B_pass":      agg.SI_B_pass,
-            "SI_R":          agg.SI_R,          "SI_R_pass":      agg.SI_R_pass,
-            "SI_sigma":      agg.SI_sigma,      "SI_sigma_pass":  agg.SI_sigma_pass,
-            "MPI_UB_RB":     agg.MPI_UB_RB,     "MPI_UB_RB_pass": agg.MPI_UB_RB_pass,
-            "MPI_UT_UB":     agg.MPI_UT_UB,     "MPI_UT_UB_pass": agg.MPI_UT_UB_pass,
+            "MQI_short_p90": agg.MQI_short_p90, "MQO_short_pass": _pass_or_blank(agg.MQI_short_p90, agg.MQO_short_pass),
+            "MQI_long_p90":  agg.MQI_long_p90,  "MQO_long_pass":  _pass_or_blank(agg.MQI_long_p90,  agg.MQO_long_pass),
+            "TI_B_p90":      agg.TI_B_p90,      "TI_B_pass":      _pass_or_blank(agg.TI_B_p90,      agg.TI_B_pass),
+            "TI_R_p90":      agg.TI_R_p90,      "TI_R_pass":      _pass_or_blank(agg.TI_R_p90,      agg.TI_R_pass),
+            "TI_sigma_p90":  agg.TI_sigma_p90,  "TI_sigma_pass":  _pass_or_blank(agg.TI_sigma_p90,  agg.TI_sigma_pass),
+            "SI_RMSE":       agg.SI_RMSE,       "SI_RMSE_pass":   _pass_or_blank(agg.SI_RMSE,       agg.SI_RMSE_pass),
+            "SI_B":          agg.SI_B,          "SI_B_pass":      _pass_or_blank(agg.SI_B,          agg.SI_B_pass),
+            "SI_R":          agg.SI_R,          "SI_R_pass":      _pass_or_blank(agg.SI_R,          agg.SI_R_pass),
+            "SI_sigma":      agg.SI_sigma,      "SI_sigma_pass":  _pass_or_blank(agg.SI_sigma,      agg.SI_sigma_pass),
+            "MPI_UB_RB":     agg.MPI_UB_RB,     "MPI_UB_RB_pass": _pass_or_blank(agg.MPI_UB_RB,     agg.MPI_UB_RB_pass),
+            "MPI_UT_UB":     agg.MPI_UT_UB,     "MPI_UT_UB_pass": _pass_or_blank(agg.MPI_UT_UB,     agg.MPI_UT_UB_pass),
         })
     pd.DataFrame(rows).to_csv(path, index=False, float_format="%.6g")
 
@@ -378,43 +393,74 @@ def run_assessment(config_path: str | Path) -> Results:
         # at least has well-formed UncertaintyParams to thread through.
         types_present = [cfg.measurement_type]
 
+    # Some pollutants are defined for only one aggregation: benzene and the
+    # heavy metals (lead, arsenic, cadmium, nickel, bap) are long-only; CO is
+    # short-only. Requesting a missing (pollutant, term) would raise, so we
+    # compute only the aggregations that the config requests AND the
+    # uncertainty table provides.
+    avail_by_type = {
+        mtype: uncertainty.available_aggregations(
+            cfg.pollutant, cfg.uncertainty_def, mtype, cfg.inputs.uncertainty)
+        for mtype in types_present
+    }
+    avail = set().union(*avail_by_type.values()) if avail_by_type else set()
+    requested = set(cfg.aggregations)
+    compute_aggs = requested & avail
+    if requested - avail:
+        logger.warning(
+            "Pollutant %s (%s): no uncertainty for aggregation(s) %s — the "
+            "corresponding statistics and figures will be skipped.",
+            cfg.pollutant, cfg.uncertainty_def, sorted(requested - avail),
+        )
+    if not compute_aggs:
+        logger.warning(
+            "Pollutant %s: none of the requested aggregations %s are "
+            "available (have %s); output will be empty.",
+            cfg.pollutant, sorted(requested), sorted(avail),
+        )
+
     params_short_by_type: dict = {}
     params_long_by_type: dict = {}
     for mtype in types_present:
-        params_short_by_type[mtype] = uncertainty.load_uncertainty(
-            pollutant=cfg.pollutant, aggregation="short",
-            definition=cfg.uncertainty_def,
-            measurement_type=mtype,
-            override_csv=cfg.inputs.uncertainty,
-            resolution=cfg.resolution_short,
-        )
-        params_long_by_type[mtype] = uncertainty.load_uncertainty(
-            pollutant=cfg.pollutant, aggregation="long",
-            definition=cfg.uncertainty_def,
-            measurement_type=mtype,
-            override_csv=cfg.inputs.uncertainty,
-            resolution=cfg.resolution_long,
-        )
+        if "short" in compute_aggs and "short" in avail_by_type[mtype]:
+            params_short_by_type[mtype] = uncertainty.load_uncertainty(
+                pollutant=cfg.pollutant, aggregation="short",
+                definition=cfg.uncertainty_def,
+                measurement_type=mtype,
+                override_csv=cfg.inputs.uncertainty,
+                resolution=cfg.resolution_short,
+            )
+        if "long" in compute_aggs and "long" in avail_by_type[mtype]:
+            params_long_by_type[mtype] = uncertainty.load_uncertainty(
+                pollutant=cfg.pollutant, aggregation="long",
+                definition=cfg.uncertainty_def,
+                measurement_type=mtype,
+                override_csv=cfg.inputs.uncertainty,
+                resolution=cfg.resolution_long,
+            )
         logger.info(
-            "Uncertainty: %s, type=%s, β_short=%.3f, β_long=%.3f",
+            "Uncertainty: %s, type=%s, β_short=%s, β_long=%s",
             cfg.uncertainty_def, mtype,
-            params_short_by_type[mtype].beta,
-            params_long_by_type[mtype].beta,
+            f"{params_short_by_type[mtype].beta:.3f}" if mtype in params_short_by_type else "n/a",
+            f"{params_long_by_type[mtype].beta:.3f}" if mtype in params_long_by_type else "n/a",
         )
+
+    # Which aggregations actually got loaded — gates downstream figures.
+    has_short = bool(params_short_by_type)
+    has_long = bool(params_long_by_type)
 
     # Legacy single-value handles, pinned to cfg.measurement_type. These
     # feed the pooled run-level aggregate(), the plots, and the legacy
-    # Results.params_short / Results.params_long fields. When the run
-    # default itself is not represented in the network (unusual but
-    # possible — e.g. user sets cfg.measurement_type='fixed' but every
-    # startup.ini row is tagged 'indicative'), we fall back to the
+    # Results.params_short / Results.params_long fields. They may be None
+    # for a single-aggregation pollutant (the missing side). When the run
+    # default itself is not represented in the network we fall back to the
     # first-present type so the plot title still shows real numbers.
     _default_type = (
-        cfg.measurement_type if cfg.measurement_type in params_short_by_type
+        cfg.measurement_type if cfg.measurement_type in types_present
         else types_present[0]
     )
-    params_short = params_short_by_type[_default_type]
-    params_long = params_long_by_type[_default_type]
+    params_short = params_short_by_type.get(_default_type)
+    params_long = params_long_by_type.get(_default_type)
 
     # --- Per-station indicators ------------------------------------------
     per_station = compute_per_station(
@@ -459,7 +505,7 @@ def run_assessment(config_path: str | Path) -> Results:
         if not subset:
             continue
         agg_by_type[mtype] = aggregate_indicators(
-            subset, params_long_by_type[mtype], is_short_hourly,
+            subset, params_long_by_type.get(mtype), is_short_hourly,
         )
         logger.info(
             "By-type [%s]: n=%d, MQI_short_p90=%.3f, MQI_long_p90=%.3f",
@@ -483,84 +529,108 @@ def run_assessment(config_path: str | Path) -> Results:
     _write_coherence_csv(agg, out_dir / f"summary_temporal_coherence_{cfg.run_id}.csv")
 
     # --- Figures ---------------------------------------------------------
+    # Gate each figure on the aggregation(s) it needs, so a single-
+    # aggregation pollutant produces only what can be computed:
+    #   radar, ts_report                            -> need short AND long
+    #   target, taylor, scatter_dyneval, timeseries -> need short
+    #   scatter, bars                               -> need long
     formats = cfg.outputs.formats
     dpi = cfg.outputs.dpi
+    skipped_figs: list = []
 
-    fig = plot_radar(per_station, agg, cfg.pollutant, cfg.year,
-                     cfg.uncertainty_def, params_short, params_long,
-                     params_short_by_type=params_short_by_type,
-                     params_long_by_type=params_long_by_type,
-                     agg_by_type=agg_by_type)
-    _save_fig(fig, out_dir, "radar", formats, dpi)
-    fig_plotly = plot_radar_plotly(per_station, agg, cfg.pollutant, cfg.year,
-                                   cfg.uncertainty_def, params_short, params_long,
-                                   params_short_by_type=params_short_by_type,
-                                   params_long_by_type=params_long_by_type,
-                                   agg_by_type=agg_by_type)
-    _save_fig_plotly(fig_plotly, out_dir, "radar", formats, dpi)
-
-    fig = plot_target(per_station, agg, cfg.pollutant, cfg.year,
-                      cfg.uncertainty_def, params_short,
-                      params_short_by_type=params_short_by_type)
-    _save_fig(fig, out_dir, "target", formats, dpi)
-    fig_plotly = plot_target_plotly(per_station, agg, cfg.pollutant, cfg.year,
-                                    cfg.uncertainty_def, params_short,
-                                    params_short_by_type=params_short_by_type)
-    _save_fig_plotly(fig_plotly, out_dir, "target", formats, dpi)
-
-    fig = plot_ts_report(per_station, agg, cfg.pollutant, cfg.year,
-                         cfg.uncertainty_def,
+    if has_short and has_long:
+        fig = plot_radar(per_station, agg, cfg.pollutant, cfg.year,
+                         cfg.uncertainty_def, params_short, params_long,
+                         params_short_by_type=params_short_by_type,
+                         params_long_by_type=params_long_by_type,
                          agg_by_type=agg_by_type)
-    _save_fig(fig, out_dir, "ts_report", formats, dpi)
-    fig_plotly = plot_ts_report_plotly(per_station, agg, cfg.pollutant,
-                                       cfg.year, cfg.uncertainty_def,
+        _save_fig(fig, out_dir, "radar", formats, dpi)
+        fig_plotly = plot_radar_plotly(per_station, agg, cfg.pollutant, cfg.year,
+                                       cfg.uncertainty_def, params_short, params_long,
+                                       params_short_by_type=params_short_by_type,
+                                       params_long_by_type=params_long_by_type,
                                        agg_by_type=agg_by_type)
-    _save_fig_plotly(fig_plotly, out_dir, "ts_report", formats, dpi)
+        _save_fig_plotly(fig_plotly, out_dir, "radar", formats, dpi)
 
-    fig = plot_scatter(per_station, agg, params_long, cfg.pollutant,
-                       cfg.year, cfg.uncertainty_def,
-                       params_long_by_type=params_long_by_type,
-                       agg_by_type=agg_by_type)
-    _save_fig(fig, out_dir, "scatter", formats, dpi)
-    fig_plotly = plot_scatter_plotly(per_station, agg, params_long, cfg.pollutant,
-                                     cfg.year, cfg.uncertainty_def,
-                                     params_long_by_type=params_long_by_type,
-                                     agg_by_type=agg_by_type)
-    _save_fig_plotly(fig_plotly, out_dir, "scatter", formats, dpi)
+        fig = plot_ts_report(per_station, agg, cfg.pollutant, cfg.year,
+                             cfg.uncertainty_def,
+                             agg_by_type=agg_by_type)
+        _save_fig(fig, out_dir, "ts_report", formats, dpi)
+        fig_plotly = plot_ts_report_plotly(per_station, agg, cfg.pollutant,
+                                           cfg.year, cfg.uncertainty_def,
+                                           agg_by_type=agg_by_type)
+        _save_fig_plotly(fig_plotly, out_dir, "ts_report", formats, dpi)
+    else:
+        skipped_figs += ["radar", "ts_report"]
 
-    fig = plot_taylor(per_station, agg, cfg.pollutant, cfg.year)
-    _save_fig(fig, out_dir, "taylor", formats, dpi)
-    fig_plotly = plot_taylor_plotly(per_station, agg, cfg.pollutant, cfg.year)
-    _save_fig_plotly(fig_plotly, out_dir, "taylor", formats, dpi)
+    if has_short:
+        fig = plot_target(per_station, agg, cfg.pollutant, cfg.year,
+                          cfg.uncertainty_def, params_short,
+                          params_short_by_type=params_short_by_type)
+        _save_fig(fig, out_dir, "target", formats, dpi)
+        fig_plotly = plot_target_plotly(per_station, agg, cfg.pollutant, cfg.year,
+                                        cfg.uncertainty_def, params_short,
+                                        params_short_by_type=params_short_by_type)
+        _save_fig_plotly(fig_plotly, out_dir, "target", formats, dpi)
 
-    fig = plot_scatter_dyneval(per_station, cfg.pollutant, cfg.year,
-                               is_short_hourly)
-    _save_fig(fig, out_dir, "scatter_dyneval", formats, dpi)
-    fig_plotly = plot_scatter_dyneval_plotly(per_station, cfg.pollutant,
-                                             cfg.year, is_short_hourly)
-    _save_fig_plotly(fig_plotly, out_dir, "scatter_dyneval", formats, dpi)
+        fig = plot_taylor(per_station, agg, cfg.pollutant, cfg.year)
+        _save_fig(fig, out_dir, "taylor", formats, dpi)
+        fig_plotly = plot_taylor_plotly(per_station, agg, cfg.pollutant, cfg.year)
+        _save_fig_plotly(fig_plotly, out_dir, "taylor", formats, dpi)
 
-    fig = plot_bars(per_station, cfg.pollutant, cfg.year)
-    _save_fig(fig, out_dir, "bars", formats, dpi)
-    fig_plotly = plot_bars_plotly(per_station, cfg.pollutant, cfg.year)
-    _save_fig_plotly(fig_plotly, out_dir, "bars", formats, dpi)
+        fig = plot_scatter_dyneval(per_station, cfg.pollutant, cfg.year,
+                                   is_short_hourly)
+        _save_fig(fig, out_dir, "scatter_dyneval", formats, dpi)
+        fig_plotly = plot_scatter_dyneval_plotly(per_station, cfg.pollutant,
+                                                 cfg.year, is_short_hourly)
+        _save_fig_plotly(fig_plotly, out_dir, "scatter_dyneval", formats, dpi)
+    else:
+        skipped_figs += ["target", "taylor", "scatter_dyneval"]
 
-    # Time series: one per requested station code.
-    for code in cfg.timeseries.stations:
-        if code not in obs_hourly.columns or code not in mod_hourly.columns:
-            logger.warning("Timeseries: station '%s' not in dataset, skipped", code)
-            continue
-        fig = plot_timeseries(
-            code, obs_hourly[code], mod_hourly[code],
-            cfg.pollutant, cfg.year, cfg.timeseries.show_obs,
+    if has_long:
+        fig = plot_scatter(per_station, agg, params_long, cfg.pollutant,
+                           cfg.year, cfg.uncertainty_def,
+                           params_long_by_type=params_long_by_type,
+                           agg_by_type=agg_by_type)
+        _save_fig(fig, out_dir, "scatter", formats, dpi)
+        fig_plotly = plot_scatter_plotly(per_station, agg, params_long, cfg.pollutant,
+                                         cfg.year, cfg.uncertainty_def,
+                                         params_long_by_type=params_long_by_type,
+                                         agg_by_type=agg_by_type)
+        _save_fig_plotly(fig_plotly, out_dir, "scatter", formats, dpi)
+
+        fig = plot_bars(per_station, cfg.pollutant, cfg.year)
+        _save_fig(fig, out_dir, "bars", formats, dpi)
+        fig_plotly = plot_bars_plotly(per_station, cfg.pollutant, cfg.year)
+        _save_fig_plotly(fig_plotly, out_dir, "bars", formats, dpi)
+    else:
+        skipped_figs += ["scatter", "bars"]
+
+    # Time series (short, hourly): one per requested station code.
+    if has_short:
+        for code in cfg.timeseries.stations:
+            if code not in obs_hourly.columns or code not in mod_hourly.columns:
+                logger.warning("Timeseries: station '%s' not in dataset, skipped", code)
+                continue
+            fig = plot_timeseries(
+                code, obs_hourly[code], mod_hourly[code],
+                cfg.pollutant, cfg.year, cfg.timeseries.show_obs,
+            )
+            _save_fig(fig, out_dir, f"timeseries_{code}", formats, dpi)
+            fig_plotly = plot_timeseries_plotly(
+                code, obs_hourly[code], mod_hourly[code],
+                cfg.pollutant, cfg.year, cfg.timeseries.show_obs,
+            )
+            _save_fig_plotly(fig_plotly, out_dir, f"timeseries_{code}",
+                             formats, dpi)
+    else:
+        skipped_figs.append("timeseries")
+
+    if skipped_figs:
+        logger.warning(
+            "Figures skipped for %s (available aggregations: %s): %s",
+            cfg.pollutant, sorted(compute_aggs), sorted(set(skipped_figs)),
         )
-        _save_fig(fig, out_dir, f"timeseries_{code}", formats, dpi)
-        fig_plotly = plot_timeseries_plotly(
-            code, obs_hourly[code], mod_hourly[code],
-            cfg.pollutant, cfg.year, cfg.timeseries.show_obs,
-        )
-        _save_fig_plotly(fig_plotly, out_dir, f"timeseries_{code}",
-                         formats, dpi)
 
     # Close all figures so Spyder's Plots pane doesn't accumulate.
     import matplotlib.pyplot as plt

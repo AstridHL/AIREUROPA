@@ -324,10 +324,15 @@ def _draw_side_panel(
     # the pass flag is computed once in indicators.aggregate() and lives
     # on AggregateResult.
     _PASS, _FAIL = "#188a3c", "#c62828"
-    short_kw = {**text_kw, "color": _PASS if agg.MQO_short_pass else _FAIL}
-    long_kw  = {**text_kw, "color": _PASS if agg.MQO_long_pass  else _FAIL}
-    fig.text(x, y, _mqi_line("short", agg.MQI_short_p90, agg.MQO_short_pass), **short_kw); y -= line
-    fig.text(x, y, _mqi_line("long",  agg.MQI_long_p90,  agg.MQO_long_pass),  **long_kw);  y -= line
+    def _mqi_kw(value, passed):
+        # Neutral colour (no green/red) when the MQI is undefined (NaN).
+        if _fmt(value) == "NaN":
+            return text_kw
+        return {**text_kw, "color": _PASS if passed else _FAIL}
+    fig.text(x, y, _mqi_line("short", agg.MQI_short_p90, agg.MQO_short_pass),
+             **_mqi_kw(agg.MQI_short_p90, agg.MQO_short_pass)); y -= line
+    fig.text(x, y, _mqi_line("long",  agg.MQI_long_p90,  agg.MQO_long_pass),
+             **_mqi_kw(agg.MQI_long_p90,  agg.MQO_long_pass));  y -= line
     fig.text(x, y, f"Year = {year}",          **text_kw); y -= line
     fig.text(x, y, f"Pollutant = {pollutant}", **text_kw); y -= line * 1.4
 
@@ -378,8 +383,15 @@ def _draw_side_panel(
 
 
 def _mqi_line(label: str, value: float, passed: bool) -> str:
+    txt = _fmt(value)
+    base = fr"MQI$_{{\rm {label},90th}}$ = {txt}"
+    # No Pass/Fail verdict when the MQI is undefined — e.g. a short-only
+    # pollutant (CO) has no long-term MQI, a long-only pollutant (benzene,
+    # metals) has no short-term MQI.
+    if txt == "NaN":
+        return base
     flag = "Pass" if passed else "Fail"
-    return fr"MQI$_{{\rm {label},90th}}$ = {_fmt(value)} ({flag})"
+    return fr"{base} ({flag})"
 
 
 def _fmt(v, decimals: int = 2) -> str:
@@ -610,16 +622,21 @@ def _pl_add_side_panel(fig, agg, pollutant, year, uncertainty_def, params_short,
 
     short_pass = bool(agg.MQO_short_pass)
     long_pass  = bool(agg.MQO_long_pass)
-    short_colour = _PL_PASS_GREEN if short_pass else _PL_FAIL_RED
-    long_colour  = _PL_PASS_GREEN if long_pass  else _PL_FAIL_RED
+
+    def _mqi_pl(term_label: str, value, passed: bool) -> tuple:
+        txt = _pl_fmt(value)
+        # No Pass/Fail verdict and neutral colour when the MQI is undefined
+        # (short-only pollutant has no long MQI, and vice-versa).
+        if txt == "NaN":
+            return (f"MQI<sub>{term_label}, 90th</sub> = {txt}", "#000")
+        colour = _PL_PASS_GREEN if passed else _PL_FAIL_RED
+        return (f"<span style='color:{colour}'>"
+                f"MQI<sub>{term_label}, 90th</sub> = {txt} "
+                f"({'Pass' if passed else 'Fail'})</span>", "#000")
 
     lines: list[tuple[str, str]] = [
-        (f"<span style='color:{short_colour}'>"
-         f"MQI<sub>short, 90th</sub> = {_pl_fmt(agg.MQI_short_p90)} "
-         f"({'Pass' if short_pass else 'Fail'})</span>", "#000"),
-        (f"<span style='color:{long_colour}'>"
-         f"MQI<sub>long, 90th</sub> = {_pl_fmt(agg.MQI_long_p90)} "
-         f"({'Pass' if long_pass else 'Fail'})</span>", "#000"),
+        _mqi_pl("short", agg.MQI_short_p90, short_pass),
+        _mqi_pl("long",  agg.MQI_long_p90,  long_pass),
         (f"Year = {year}", "#000"),
         (f"Pollutant = {pollutant}", "#000"),
         ("", "#000"),

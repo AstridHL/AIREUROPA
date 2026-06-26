@@ -241,6 +241,31 @@ def load_uncertainty(
     return _row_to_params(sub.iloc[0], definition)
 
 
+def available_aggregations(
+    pollutant: str,
+    definition: Definition = "aaqd",
+    measurement_type: MeasurementType = "fixed",
+    override_csv: Optional[Path] = None,
+) -> set:
+    """Aggregations ('short' / 'long') that have an uncertainty row.
+
+    Some pollutants are defined for only one aggregation — benzene and the
+    heavy metals (lead, arsenic, cadmium, nickel, bap) are long-only; CO is
+    short-only. Callers use this to avoid requesting a (pollutant, term) that
+    does not exist, which would otherwise raise in :func:`load_uncertainty`.
+    """
+    if override_csv is not None:
+        df = pd.read_csv(override_csv, sep=";")
+    else:
+        df = _load_bundled_csv(definition)
+    poll = _normalise_pollutant(pollutant)
+    mask = (
+        (df["pollutant"].map(_normalise_pollutant) == poll)
+        & (df["type"].str.lower() == measurement_type)
+    )
+    return {str(t).lower() for t in df.loc[mask, "term"].unique()}
+
+
 def U_of_O(O, params: UncertaintyParams) -> np.ndarray:
     """Absolute measurement uncertainty U(O) at concentration O, in µg/m³.
 

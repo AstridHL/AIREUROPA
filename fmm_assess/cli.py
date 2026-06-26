@@ -17,9 +17,7 @@ from pathlib import Path
 
 from fmm_assess.pipeline import run_assessment
 
-
 CONFIG_PATH = Path("../../other_stuff/sample_data_50stations/run_ModCsv_assessment.yaml")    # ← edit this path
-
 
 def main(config_path: Path = CONFIG_PATH) -> int:
     # Also log to stdout while running interactively.
