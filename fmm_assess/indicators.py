@@ -286,6 +286,24 @@ def _resolve_params(
     return params
 
 
+def _resolve_params_opt(params, measurement_type: str, arg_name: str):
+    """Like :func:`_resolve_params` but returns ``None`` when the whole
+    aggregation was not loaded.
+
+    The pollutant may be defined for only one aggregation (e.g. benzene and
+    the heavy metals are long-only; CO is short-only). The pipeline then
+    passes ``None`` or an empty dict for the unavailable side; here that
+    becomes ``None`` and the caller leaves the corresponding denominator —
+    and every indicator built on it — NaN. A *non-empty* dict that merely
+    lacks the station's measurement_type is still a pipeline bug and raises.
+    """
+    if params is None:
+        return None
+    if isinstance(params, dict) and not params:
+        return None
+    return _resolve_params(params, measurement_type, arg_name)
+
+
 def compute_per_station(
     obs_short_hourly: pd.DataFrame,   # the *hourly* obs, used for the Δ
     mod_short_hourly: pd.DataFrame,   # the *hourly* mod, used for the Δ
@@ -333,8 +351,12 @@ def compute_per_station(
         # When the caller passed a single UncertaintyParams (legacy single-
         # type runs), the dispatch is a no-op — see _resolve_params.
         st_mtype = st.measurement_type or "fixed"
-        p_short = _resolve_params(params_short, st_mtype, "params_short")
-        p_long  = _resolve_params(params_long,  st_mtype, "params_long")
+        # params_short / params_long may be None or empty when the pollutant
+        # is defined for only one aggregation (benzene/metals = long-only,
+        # CO = short-only). The missing side resolves to None and leaves its
+        # denominator NaN, so every indicator built on it is NaN.
+        p_short = _resolve_params_opt(params_short, st_mtype, "params_short")
+        p_long  = _resolve_params_opt(params_long,  st_mtype, "params_long")
 
         # Short-term paired arrays.
         O_s = obs_short[code].to_numpy(dtype=float)
@@ -358,13 +380,13 @@ def compute_per_station(
         cr = stats_core.crmse(M_s, O_s)
 
         # Denominators (mqor: sqrt(1+β²) · RMSU_O).
-        if n_short > 0:
+        if n_short > 0 and p_short is not None:
             rmsu_short = rmsu(O_s[finite_short], p_short)
             D_short = _stringency(p_short.beta) * rmsu_short
         else:
             D_short = float("nan")
 
-        if n_long > 0:
+        if n_long > 0 and p_long is not None:
             rmsu_long = rmsu(np.array([O_y]), p_long)
             D_long = _stringency(p_long.beta) * rmsu_long
         else:
@@ -449,6 +471,10 @@ def _spatial_indicators(
         Consumers (radar, ts_report, summary CSVs) treat a NaN pooled
         SI as a signal to look at ``agg_by_type`` instead.
     """
+    # No long-term uncertainty (short-only pollutant, e.g. CO): SI is undefined.
+    if params_long is None:
+        return {"SI_RMSE": float("nan"), "SI_B": float("nan"),
+                "SI_R": float("nan"), "SI_sigma": float("nan")}
     # Mixed-network short-circuit.
     mtypes = {(s.measurement_type or "fixed") for s in per_station}
     if len(mtypes) > 1:
